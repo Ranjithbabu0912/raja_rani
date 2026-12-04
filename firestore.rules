@@ -1,12 +1,32 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Allow authenticated users full read/write access to room documents and all subcollections (players, rounds)
+    function signedIn() { return request.auth != null; }
+    function isMember(roomId) {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid));
+    }
+    function isHost(roomId) {
+      return signedIn() &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid;
+    }
     match /rooms/{roomId} {
-      allow read, write: if request.auth != null;
-
-      match /{allSubcollections=**} {
-        allow read, write: if request.auth != null;
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.status == 'waiting';
+      allow update: if isMember(roomId);
+      allow delete: if false;
+      match /players/{playerId} {
+        allow read: if signedIn();
+        allow create: if signedIn() && (playerId == request.auth.uid
+          || (isHost(roomId) && playerId.matches('sample_.*')));
+        allow update: if isMember(roomId);
+        allow delete: if false;
+      }
+      match /rounds/{roundId} {
+        allow read, write: if isMember(roomId);
       }
     }
   }
