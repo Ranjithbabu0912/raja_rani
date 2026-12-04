@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../components/card_selection_widget.dart';
@@ -26,7 +27,7 @@ class _GameScreenState extends State<GameScreen> {
   bool _isProcessingGuess = false;
 
   // Toggle for Developer / Test mode controls
-  bool _isDevTestMode = true;
+  bool _isDevTestMode = kDebugMode;
 
   late final Stream<DocumentSnapshot> _roomStream;
   late final Stream<QuerySnapshot> _playersStream;
@@ -50,19 +51,19 @@ class _GameScreenState extends State<GameScreen> {
   ) {
     final Map<String, dynamic> roundHistory =
         (roomData['roundHistory'] is Map<String, dynamic>)
-            ? Map<String, dynamic>.from(roomData['roundHistory'] as Map)
-            : {};
+        ? Map<String, dynamic>.from(roomData['roundHistory'] as Map)
+        : {};
 
     final int currentRound = (roomData['currentRound'] is int)
         ? roomData['currentRound'] as int
         : (roomData['round'] is int)
-            ? roomData['round'] as int
-            : int.tryParse(
-                    roomData['currentRound']?.toString() ??
-                        roomData['round']?.toString() ??
-                        '1',
-                  ) ??
-                1;
+        ? roomData['round'] as int
+        : int.tryParse(
+                roomData['currentRound']?.toString() ??
+                    roomData['round']?.toString() ??
+                    '1',
+              ) ??
+              1;
 
     final sortedPlayers = List<QueryDocumentSnapshot>.from(players)
       ..sort((a, b) {
@@ -195,7 +196,10 @@ class _GameScreenState extends State<GameScreen> {
               child: Text(
                 'Error loading room:\n${roomSnapshot.error}',
                 textAlign: TextAlign.center,
-                style: GoogleFonts.patrickHand(color: AppColors.ballpointBlue, fontSize: 18),
+                style: GoogleFonts.patrickHand(
+                  color: AppColors.ballpointBlue,
+                  fontSize: 18,
+                ),
               ),
             ),
           );
@@ -271,7 +275,10 @@ class _GameScreenState extends State<GameScreen> {
                   child: Text(
                     'Error loading players:\n${playersSnapshot.error}',
                     textAlign: TextAlign.center,
-                    style: GoogleFonts.patrickHand(color: AppColors.ballpointBlue, fontSize: 18),
+                    style: GoogleFonts.patrickHand(
+                      color: AppColors.ballpointBlue,
+                      fontSize: 18,
+                    ),
                   ),
                 ),
               );
@@ -335,16 +342,18 @@ class _GameScreenState extends State<GameScreen> {
                       currentRound,
                       roundsTotal,
                     ),
-                    onDevToggle: () {
-                      setState(() {
-                        _isDevTestMode = !_isDevTestMode;
-                        if (!_isDevTestMode && currentUserId != null) {
-                          if (players.any((p) => p.id == currentUserId)) {
-                            _selectedPlayerId = currentUserId;
+                    onDevToggle: kDebugMode
+                        ? () {
+                            setState(() {
+                              _isDevTestMode = !_isDevTestMode;
+                              if (!_isDevTestMode && currentUserId != null) {
+                                if (players.any((p) => p.id == currentUserId)) {
+                                  _selectedPlayerId = currentUserId;
+                                }
+                              }
+                            });
                           }
-                        }
-                      });
-                    },
+                        : null,
                   ),
 
                   Builder(
@@ -378,20 +387,17 @@ class _GameScreenState extends State<GameScreen> {
                           selectedData['name']?.toString() ?? 'Player';
                       final selectedRole =
                           selectedData['role']?.toString() ?? '';
-                      final selectedPoints =
-                          (selectedData['rolePoints'] is int)
+                      final selectedPoints = (selectedData['rolePoints'] is int)
                           ? selectedData['rolePoints'] as int
                           : int.tryParse(
-                                  selectedData['rolePoints']?.toString() ??
-                                      '0',
+                                  selectedData['rolePoints']?.toString() ?? '0',
                                 ) ??
                                 0;
                       final selectedRoundScore =
                           (selectedData['roundScore'] is int)
                           ? selectedData['roundScore'] as int
                           : int.tryParse(
-                                  selectedData['roundScore']?.toString() ??
-                                      '0',
+                                  selectedData['roundScore']?.toString() ?? '0',
                                 ) ??
                                 0;
                       final selectedScore = (selectedData['score'] is int)
@@ -489,7 +495,10 @@ class _GameScreenState extends State<GameScreen> {
                   isExpanded: true,
                   decoration: const InputDecoration(
                     border: OutlineInputBorder(),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
                     filled: false,
                   ),
                   items: players.map((p) {
@@ -505,7 +514,9 @@ class _GameScreenState extends State<GameScreen> {
                         style: GoogleFonts.patrickHand(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
-                          color: isTurn ? AppColors.redInk : AppColors.ballpointBlue,
+                          color: isTurn
+                              ? AppColors.redInk
+                              : AppColors.ballpointBlue,
                         ),
                       ),
                     );
@@ -560,7 +571,11 @@ class _GameScreenState extends State<GameScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.touch_app, size: 16, color: AppColors.ballpointBlue),
+                    const Icon(
+                      Icons.touch_app,
+                      size: 16,
+                      color: AppColors.ballpointBlue,
+                    ),
                     const SizedBox(width: 4),
                     Text(
                       'Tap paper chit to unfold & view secret role!',
@@ -603,17 +618,27 @@ class _GameScreenState extends State<GameScreen> {
             if (!isMyTurn) ...[
               const SizedBox(height: 10),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.pencilYellowFill.withValues(alpha: 0.35),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppColors.ballpointBlue, width: 1.4),
+                  border: Border.all(
+                    color: AppColors.ballpointBlue,
+                    width: 1.4,
+                  ),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.hourglass_top_rounded, color: AppColors.redInk, size: 18),
+                    const Icon(
+                      Icons.hourglass_top_rounded,
+                      color: AppColors.redInk,
+                      size: 18,
+                    ),
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
@@ -670,12 +695,14 @@ class _GameScreenState extends State<GameScreen> {
             final pRole = pData['role']?.toString() ?? '';
             final isSelf = pId == selectedPlayerId;
 
-            final bool isCompleted = pRole.isNotEmpty &&
+            final bool isCompleted =
+                pRole.isNotEmpty &&
                 completedRoles
                     .map((r) => r.toLowerCase())
                     .contains(pRole.toLowerCase());
 
-            final canGuess = isMyTurn && !isSelf && !isCompleted && !_isProcessingGuess;
+            final canGuess =
+                isMyTurn && !isSelf && !isCompleted && !_isProcessingGuess;
 
             return Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
@@ -683,15 +710,15 @@ class _GameScreenState extends State<GameScreen> {
                 color: isSelf
                     ? AppColors.pencilBlueFill.withValues(alpha: 0.35)
                     : isCompleted
-                        ? AppColors.pencilGreenFill.withValues(alpha: 0.25)
-                        : const Color(0xFFFFFDF8),
+                    ? AppColors.pencilGreenFill.withValues(alpha: 0.25)
+                    : const Color(0xFFFFFDF8),
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(
                   color: isSelf
                       ? AppColors.ballpointBlue
                       : isCompleted
-                          ? AppColors.penGreen
-                          : AppColors.blueRuling,
+                      ? AppColors.penGreen
+                      : AppColors.blueRuling,
                   width: 1.4,
                 ),
               ),
@@ -706,7 +733,9 @@ class _GameScreenState extends State<GameScreen> {
                         style: GoogleFonts.kalam(
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
-                          color: isCompleted ? AppColors.penGreen : AppColors.ballpointBlue,
+                          color: isCompleted
+                              ? AppColors.penGreen
+                              : AppColors.ballpointBlue,
                         ),
                       ),
                       Flexible(
@@ -717,7 +746,9 @@ class _GameScreenState extends State<GameScreen> {
                           style: GoogleFonts.patrickHand(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
-                            color: isCompleted ? AppColors.penGreen : AppColors.ballpointBlue,
+                            color: isCompleted
+                                ? AppColors.penGreen
+                                : AppColors.ballpointBlue,
                           ),
                         ),
                       ),
@@ -737,11 +768,17 @@ class _GameScreenState extends State<GameScreen> {
                   const SizedBox(height: 4),
                   if (isCompleted)
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: AppColors.pencilGreenFill.withValues(alpha: 0.6),
                         borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: AppColors.penGreen, width: 1.0),
+                        border: Border.all(
+                          color: AppColors.penGreen,
+                          width: 1.0,
+                        ),
                       ),
                       child: Text(
                         'COMPLETED ($pRole)',
@@ -850,7 +887,7 @@ class _GameScreenState extends State<GameScreen> {
     int roundsTotal,
   ) {
     final currentUser = FirebaseAuth.instance.currentUser;
-    final isHost = players.isNotEmpty && players.first.id == currentUser?.uid;
+    final isHost = roomData['hostId'] == currentUser?.uid;
     final playerScores = _buildPlayerScoreData(players, roomData);
 
     return Column(
@@ -861,12 +898,9 @@ class _GameScreenState extends State<GameScreen> {
           icon: Icons.assignment_turned_in,
         ),
         const SizedBox(height: 20),
-        NotebookScoreTable(
-          playerScores: playerScores,
-          isFinalScore: false,
-        ),
+        NotebookScoreTable(playerScores: playerScores, isFinalScore: false),
         const SizedBox(height: 24),
-        if (isHost || _isDevTestMode)
+        if (isHost)
           HandDrawnButton(
             label: 'START ROUND ${currentRound + 1}',
             pencilFillColor: AppColors.pencilGreenFill,
@@ -903,10 +937,7 @@ class _GameScreenState extends State<GameScreen> {
 
         const SizedBox(height: 20),
 
-        NotebookScoreTable(
-          playerScores: playerScores,
-          isFinalScore: true,
-        ),
+        NotebookScoreTable(playerScores: playerScores, isFinalScore: true),
 
         const SizedBox(height: 28),
 

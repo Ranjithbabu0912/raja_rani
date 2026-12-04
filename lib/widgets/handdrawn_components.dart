@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../utils/app_theme.dart';
@@ -607,7 +607,8 @@ class _HandDrawnTextFieldState extends State<HandDrawnTextField> {
       painter: _SketchyBoxPainter(
         isFocused: _isFocused,
         fillColor: widget.fillColor ?? const Color(0xFFFFFDF5),
-        borderColor: widget.borderColor ??
+        borderColor:
+            widget.borderColor ??
             (_isFocused ? AppColors.redInk : AppColors.ballpointBlue),
       ),
       child: Container(
@@ -682,11 +683,7 @@ class _SketchyBoxPainter extends CustomPainter {
 
     const double step = 6.0;
     for (double d = -h; d < w + h; d += step) {
-      canvas.drawLine(
-        Offset(d, 0),
-        Offset(d + h, h),
-        hatchPaint,
-      );
+      canvas.drawLine(Offset(d, 0), Offset(d + h, h), hatchPaint);
     }
     canvas.restore();
 
@@ -748,7 +745,7 @@ class NotebookHeader extends StatelessWidget {
     super.key,
     this.currentRound = 1,
     this.totalRounds = 1,
-    this.isDevMode = true,
+    this.isDevMode = false,
     this.onScoreboardTap,
     this.onDevToggle,
   });

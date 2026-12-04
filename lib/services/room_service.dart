@@ -2,13 +2,18 @@ import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/game_role.dart';
 import 'role_service.dart';
 
 class RoomService {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _firestore;
+  final FirebaseAuth _auth;
+
+  RoomService({FirebaseFirestore? firestore, FirebaseAuth? auth})
+      : _firestore = firestore ?? FirebaseFirestore.instance,
+        _auth = auth ?? FirebaseAuth.instance;
 
   Future<String> createRoom({
     required String playerName,
@@ -134,7 +139,19 @@ class RoomService {
   }
 
   Future<void> addSamplePlayers({required String roomId}) async {
+    if (!kDebugMode) {
+      throw Exception('Sample players can only be added in debug mode.');
+    }
+
     final roomRef = _firestore.collection('rooms').doc(roomId);
+    final existingSnapshot = await roomRef.collection('players').get();
+    final int freeSlots = 6 - existingSnapshot.docs.length;
+
+    if (freeSlots <= 0) {
+      throw Exception('Room is already full. No free slots available.');
+    }
+
+    final existingIds = existingSnapshot.docs.map((doc) => doc.id).toSet();
 
     final samplePlayers = [
       {'id': 'sample_arun', 'name': 'Arun'},
@@ -144,8 +161,13 @@ class RoomService {
       {'id': 'sample_praveen', 'name': 'Praveen'},
     ];
 
+    int added = 0;
     for (final player in samplePlayers) {
-      await roomRef.collection('players').doc(player['id']).set({
+      if (added >= freeSlots) break;
+      final sampleId = player['id']!;
+      if (existingIds.contains(sampleId)) continue;
+
+      await roomRef.collection('players').doc(sampleId).set({
         'name': player['name'],
         'role': '',
         'rolePoints': 0,
@@ -155,6 +177,7 @@ class RoomService {
         'joinedAt': Timestamp.now(),
         'isConnected': true,
       });
+      added++;
     }
   }
 
@@ -168,6 +191,13 @@ class RoomService {
     ).join();
   }
 
+  Future<List<String>> _playerIds(
+    DocumentReference<Map<String, dynamic>> roomRef,
+  ) async {
+    final snap = await roomRef.collection('players').orderBy('joinedAt').get();
+    return snap.docs.map((d) => d.id).toList();
+  }
+
   Future<void> startGame({required String roomId}) async {
     final user = _auth.currentUser;
 
@@ -176,12 +206,6 @@ class RoomService {
     }
 
     final roomRef = _firestore.collection('rooms').doc(roomId);
-
-    final roomSnapshot = await roomRef.get();
-    final roomData = roomSnapshot.data();
-    final int roundsTotal = (roomData?['roundsTotal'] is int)
-        ? roomData!['roundsTotal'] as int
-        : int.tryParse(roomData?['roundsTotal']?.toString() ?? '3') ?? 3;
 
     // Get all players
     final playersSnapshot = await roomRef
@@ -194,11 +218,6 @@ class RoomService {
     // Requires exactly 6 players
     if (players.length != 6) {
       throw Exception('The game requires exactly 6 players.');
-    }
-
-    // Make sure current player is the host
-    if (players.first.id != user.uid) {
-      throw Exception('Only the host can start the game.');
     }
 
     // Make sure everybody is ready
@@ -224,47 +243,66 @@ class RoomService {
       };
     }
 
-    final batch = _firestore.batch();
+    await _firestore.runTransaction((transaction) async {
+      final roomSnapshot = await transaction.get(roomRef);
+      if (!roomSnapshot.exists) {
+        throw Exception('Room does not exist.');
+      }
 
-    for (int i = 0; i < players.length; i++) {
-      final playerRef = players[i].reference;
+      final roomData = roomSnapshot.data() as Map<String, dynamic>;
 
-      batch.update(playerRef, {
-        'role': '',
-        'rolePoints': 0,
-        'roundScore': 0,
-        'score': 0,
-        'selectedCardIndex': null,
+      if (roomData['hostId'] != user.uid) {
+        throw Exception('Only the host can start the game.');
+      }
+
+      final String status = roomData['status']?.toString() ?? '';
+      if (status != 'waiting') {
+        // Double-tap protection
+        return;
+      }
+
+      final int roundsTotal = (roomData['roundsTotal'] is int)
+          ? roomData['roundsTotal'] as int
+          : int.tryParse(roomData['roundsTotal']?.toString() ?? '3') ?? 3;
+
+      for (int i = 0; i < players.length; i++) {
+        final playerRef = players[i].reference;
+
+        transaction.update(playerRef, {
+          'role': '',
+          'rolePoints': 0,
+          'roundScore': 0,
+          'score': 0,
+          'selectedCardIndex': null,
+        });
+      }
+
+      final timestamp = FieldValue.serverTimestamp();
+
+      // Start blind card selection phase
+      transaction.update(roomRef, {
+        'status': 'roleSelection',
+        'currentTurnPlayerId': '',
+        'currentRajaId': '',
+        'currentRole': '',
+        'currentTargetRole': '',
+        'completedRoles': [],
+        'round': 1,
+        'currentRound': 1,
+        'roundsTotal': roundsTotal,
+        'secretCards': secretCards,
+        'cardSelections': {},
+        'selectedCardsCount': 0,
+        'gameStartedAt': timestamp,
+        'lastActionMessage': 'Round 1 / $roundsTotal: Select your secret card!',
+        'lastActionTimestamp': timestamp,
+        'lastAction': {
+          'type': 'card_selection_start',
+          'message': 'Round 1 / $roundsTotal: Select your secret card!',
+          'timestamp': timestamp,
+        },
       });
-    }
-
-    final timestamp = FieldValue.serverTimestamp();
-
-    // Start blind card selection phase
-    batch.update(roomRef, {
-      'status': 'roleSelection',
-      'currentTurnPlayerId': '',
-      'currentRajaId': '',
-      'currentRole': '',
-      'currentTargetRole': '',
-      'completedRoles': [],
-      'round': 1,
-      'currentRound': 1,
-      'roundsTotal': roundsTotal,
-      'secretCards': secretCards,
-      'cardSelections': {},
-      'selectedCardsCount': 0,
-      'gameStartedAt': timestamp,
-      'lastActionMessage': 'Round 1 / $roundsTotal: Select your secret card!',
-      'lastActionTimestamp': timestamp,
-      'lastAction': {
-        'type': 'card_selection_start',
-        'message': 'Round 1 / $roundsTotal: Select your secret card!',
-        'timestamp': timestamp,
-      },
     });
-
-    await batch.commit();
   }
 
   Future<void> selectRoleCard({
@@ -278,6 +316,7 @@ class RoomService {
 
     final roomRef = _firestore.collection('rooms').doc(roomId);
     final playerRef = roomRef.collection('players').doc(playerId);
+    final ids = await _playerIds(roomRef);
 
     await _firestore.runTransaction((transaction) async {
       final roomSnapshot = await transaction.get(roomRef);
@@ -312,14 +351,6 @@ class RoomService {
         }
       }
 
-      // Fetch player details
-      final playerSnapshot = await transaction.get(playerRef);
-      if (!playerSnapshot.exists) {
-        throw Exception('Player not found in room.');
-      }
-      final playerData = playerSnapshot.data() as Map<String, dynamic>;
-      final playerName = playerData['name']?.toString() ?? 'Player';
-
       // Fetch secret card assignment for cardIndex
       final Map<String, dynamic> secretCards =
           (roomData['secretCards'] is Map<String, dynamic>)
@@ -330,6 +361,25 @@ class RoomService {
       if (cardData == null) {
         throw Exception('Card configuration error.');
       }
+
+      // Read all player docs transactionally before any writes
+      final playerSnapshots = await Future.wait(
+        ids.map((id) => transaction.get(roomRef.collection('players').doc(id))),
+      );
+
+      DocumentSnapshot<Map<String, dynamic>>? playerSnapshot;
+      for (final snap in playerSnapshots) {
+        if (snap.id == playerId) {
+          playerSnapshot = snap;
+          break;
+        }
+      }
+
+      if (playerSnapshot == null || !playerSnapshot.exists) {
+        throw Exception('Player not found in room.');
+      }
+      final playerData = playerSnapshot.data() as Map<String, dynamic>;
+      final playerName = playerData['name']?.toString() ?? 'Player';
 
       final String assignedRole = cardData['role']?.toString() ?? '';
       final int assignedRolePoints = (cardData['rolePoints'] is int)
@@ -357,14 +407,13 @@ class RoomService {
       // Update room doc
       if (newSelectedCardsCount == 6) {
         // All 6 players have selected their cards! Automatically start playing phase.
-        final playersSnapshot = await roomRef.collection('players').get();
         String rajaPlayerId = '';
 
-        for (final pDoc in playersSnapshot.docs) {
+        for (final pDoc in playerSnapshots) {
           final pId = pDoc.id;
           final String pRole = (pId == playerId)
               ? assignedRole
-              : (pDoc.data()['role']?.toString() ?? '');
+              : (pDoc.data()?['role']?.toString() ?? '');
 
           if (pRole.toLowerCase() == GameRole.raja.displayName.toLowerCase()) {
             rajaPlayerId = pId;
@@ -419,6 +468,7 @@ class RoomService {
     }
 
     final roomRef = _firestore.collection('rooms').doc(roomId);
+    final ids = await _playerIds(roomRef);
 
     await _firestore.runTransaction((transaction) async {
       final roomSnapshot = await transaction.get(roomRef);
@@ -432,6 +482,14 @@ class RoomService {
       if (status != 'round_result') {
         // Prevent duplicate invocation if already started
         return;
+      }
+
+      if (roomData['hostId'] != user.uid) {
+        throw Exception('Only the host can start the next round.');
+      }
+
+      if (ids.length != 6) {
+        throw Exception('The game requires exactly 6 players.');
       }
 
       final int currentRound = (roomData['currentRound'] is int)
@@ -450,17 +508,6 @@ class RoomService {
         throw Exception('All rounds have already been completed.');
       }
 
-      final playersSnapshot = await roomRef
-          .collection('players')
-          .orderBy('joinedAt')
-          .get();
-
-      final players = playersSnapshot.docs;
-
-      if (players.length != 6) {
-        throw Exception('The game requires exactly 6 players.');
-      }
-
       // Generate fresh random secret roles for Cards 1..6
       final roles = RoleService.generateRandomRoles();
       final Map<String, dynamic> secretCards = {};
@@ -473,8 +520,8 @@ class RoomService {
         };
       }
 
-      for (int i = 0; i < players.length; i++) {
-        final playerRef = players[i].reference;
+      for (final id in ids) {
+        final playerRef = roomRef.collection('players').doc(id);
 
         transaction.update(playerRef, {
           'role': '',
@@ -525,6 +572,7 @@ class RoomService {
         roomRef.collection('players').doc(guessingPlayerId);
     final targetPlayerRef =
         roomRef.collection('players').doc(targetPlayerId);
+    final ids = await _playerIds(roomRef);
 
     return await _firestore
         .runTransaction<Map<String, dynamic>>((transaction) async {
@@ -547,10 +595,25 @@ class RoomService {
         throw Exception('It is not this player\'s turn to guess.');
       }
 
-      final guessingPlayerSnapshot = await transaction.get(guessingPlayerRef);
-      final targetPlayerSnapshot = await transaction.get(targetPlayerRef);
+      final playerSnapshots = await Future.wait(
+        ids.map((id) => transaction.get(roomRef.collection('players').doc(id))),
+      );
 
-      if (!guessingPlayerSnapshot.exists || !targetPlayerSnapshot.exists) {
+      DocumentSnapshot<Map<String, dynamic>>? guessingPlayerSnapshot;
+      DocumentSnapshot<Map<String, dynamic>>? targetPlayerSnapshot;
+      for (final snap in playerSnapshots) {
+        if (snap.id == guessingPlayerId) {
+          guessingPlayerSnapshot = snap;
+        }
+        if (snap.id == targetPlayerId) {
+          targetPlayerSnapshot = snap;
+        }
+      }
+
+      if (guessingPlayerSnapshot == null ||
+          targetPlayerSnapshot == null ||
+          !guessingPlayerSnapshot.exists ||
+          !targetPlayerSnapshot.exists) {
         throw Exception('Player records not found in room.');
       }
 
@@ -638,12 +701,11 @@ class RoomService {
             updatedCompletedRoles.add(currentTargetRoleStr);
           }
 
-          // Fetch all 6 players in the room to build the round snapshot for history saving
-          final allPlayersQuery = await roomRef.collection('players').get();
+          // Build the round snapshot for history saving from transactional player snapshots
           final List<Map<String, dynamic>> roundPlayersSnapshot = [];
 
-          for (final pDoc in allPlayersQuery.docs) {
-            final pData = pDoc.data();
+          for (final pDoc in playerSnapshots) {
+            final pData = pDoc.data() ?? {};
             final pId = pDoc.id;
             final pName = pData['name']?.toString() ?? 'Player';
             final pRole = pData['role']?.toString() ?? '';
@@ -833,6 +895,10 @@ class RoomService {
     });
   }
 
+  @visibleForTesting
+  String? nextTargetRole(String currentTargetRole) =>
+      _getNextTargetRole(currentTargetRole);
+
   String? _getNextTargetRole(String currentTargetRole) {
     switch (currentTargetRole.toLowerCase()) {
       case 'rani':
@@ -851,22 +917,13 @@ class RoomService {
   }
 
   int _getPointsForRoleName(String roleName) {
-    switch (roleName.toLowerCase()) {
-      case 'raja':
-        return 5000;
-      case 'rani':
-        return 3000;
-      case 'manthiri':
-        return 2000;
-      case 'sippai':
-        return 1000;
-      case 'police':
-        return 500;
-      case 'thirudan':
-        return 0;
-      default:
-        return 0;
+    final target = roleName.toLowerCase();
+    for (final role in GameRole.values) {
+      if (role.displayName.toLowerCase() == target) {
+        return role.points;
+      }
     }
+    return 0;
   }
 
   Future<bool> checkRaniGuess({

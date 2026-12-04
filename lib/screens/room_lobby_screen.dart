@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../components/rr_loader.dart';
@@ -25,6 +26,7 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
   late final Stream<DocumentSnapshot> _roomStream;
   late final Stream<QuerySnapshot> _playersStream;
   int? _optimisticRoundsTotal;
+  bool _isStarting = false;
 
   @override
   void initState() {
@@ -57,7 +59,10 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
               child: Text(
                 'Error loading room:\n${roomSnapshot.error}',
                 textAlign: TextAlign.center,
-                style: GoogleFonts.patrickHand(color: AppColors.ballpointBlue, fontSize: 18),
+                style: GoogleFonts.patrickHand(
+                  color: AppColors.ballpointBlue,
+                  fontSize: 18,
+                ),
               ),
             ),
           );
@@ -88,9 +93,7 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
           return GameScreen(roomId: widget.roomId);
         }
 
-        return NotebookPaperPage(
-          child: _buildLobby(context, roomData),
-        );
+        return NotebookPaperPage(child: _buildLobby(context, roomData));
       },
     );
   }
@@ -115,15 +118,17 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
             child: Text(
               'Error loading players:\n${playerSnapshot.error}',
               textAlign: TextAlign.center,
-              style: GoogleFonts.patrickHand(color: AppColors.ballpointBlue, fontSize: 18),
+              style: GoogleFonts.patrickHand(
+                color: AppColors.ballpointBlue,
+                fontSize: 18,
+              ),
             ),
           );
         }
 
         final players = playerSnapshot.data?.docs ?? [];
         final currentUser = FirebaseAuth.instance.currentUser;
-        final isHost =
-            players.isNotEmpty && players.first.id == currentUser?.uid;
+        final isHost = roomData['hostId'] == currentUser?.uid;
 
         return Column(
           children: [
@@ -175,7 +180,10 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
             CustomPaint(
               painter: _SketchyContainerPainter(),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -204,12 +212,16 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                       Row(
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.remove_circle_outline,
-                                color: AppColors.terracotta, size: 28),
+                            icon: const Icon(
+                              Icons.remove_circle_outline,
+                              color: AppColors.terracotta,
+                              size: 28,
+                            ),
                             onPressed: roundsTotal > 1
                                 ? () {
-                                    final messenger =
-                                        ScaffoldMessenger.of(context);
+                                    final messenger = ScaffoldMessenger.of(
+                                      context,
+                                    );
                                     final nextVal = roundsTotal - 1;
                                     setState(() {
                                       _optimisticRoundsTotal = nextVal;
@@ -233,7 +245,8 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                                             });
                                             messenger.showSnackBar(
                                               SnackBar(
-                                                  content: Text('Error: $e')),
+                                                content: Text('Error: $e'),
+                                              ),
                                             );
                                           }
                                         });
@@ -252,12 +265,16 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.add_circle_outline,
-                                color: AppColors.ballpointBlue, size: 28),
+                            icon: const Icon(
+                              Icons.add_circle_outline,
+                              color: AppColors.ballpointBlue,
+                              size: 28,
+                            ),
                             onPressed: roundsTotal < 10
                                 ? () {
-                                    final messenger =
-                                        ScaffoldMessenger.of(context);
+                                    final messenger = ScaffoldMessenger.of(
+                                      context,
+                                    );
                                     final nextVal = roundsTotal + 1;
                                     setState(() {
                                       _optimisticRoundsTotal = nextVal;
@@ -281,7 +298,8 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                                             });
                                             messenger.showSnackBar(
                                               SnackBar(
-                                                  content: Text('Error: $e')),
+                                                content: Text('Error: $e'),
+                                              ),
                                             );
                                           }
                                         });
@@ -344,7 +362,7 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                     slotIndex: index + 1,
                     playerId: playerId,
                     name: name.toString(),
-                    isHost: index == 0,
+                    isHost: players[index].id == roomData['hostId'],
                     isReady: isReady == true,
                     isCurrentPlayer: isCurrentPlayer,
                   );
@@ -388,65 +406,78 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                         label: canStart
                             ? 'TEAR PAPERS & START GAME'
                             : players.length < 6
-                                ? 'WAITING FOR 6 PLAYERS'
-                                : 'WAITING FOR ALL READY',
-                        onPressed: canStart
+                            ? 'WAITING FOR 6 PLAYERS'
+                            : 'WAITING FOR ALL READY',
+                        onPressed: canStart && !_isStarting
                             ? () async {
-                              try {
-                                await _roomService.startGame(
-                                    roomId: widget.roomId);
-                              } catch (e) {
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                      content:
-                                          Text('Unable to start game: $e')),
-                                );
+                                setState(() {
+                                  _isStarting = true;
+                                });
+                                try {
+                                  await _roomService.startGame(
+                                    roomId: widget.roomId,
+                                  );
+                                } catch (e) {
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Unable to start game: $e'),
+                                    ),
+                                  );
+                                } finally {
+                                  if (mounted) {
+                                    setState(() {
+                                      _isStarting = false;
+                                    });
+                                  }
+                                }
                               }
-                            }
-                          : null,
-                      pencilFillColor: AppColors.pencilGreenFill,
+                            : null,
+                        pencilFillColor: AppColors.pencilGreenFill,
+                      ),
                     ),
-                  ),
                   ],
                 );
               },
             ),
 
-            const SizedBox(height: 20),
+            if (kDebugMode) ...[
+              const SizedBox(height: 20),
 
-            // DEV TEST HELPER
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                foregroundColor: AppColors.pencilGrey,
-              ),
-              onPressed: () async {
-                try {
-                  await _roomService.addSamplePlayers(
-                      roomId: widget.roomId);
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text('5 test players added to notebook.')),
-                  );
-                } catch (e) {
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text('Failed to add sample players: $e')),
-                  );
-                }
-              },
-              icon: const Icon(Icons.people_outline, size: 18),
-              label: Text(
-                'DEV: ADD 5 SAMPLE PLAYERS',
-                style: GoogleFonts.caveat(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                  color: AppColors.pencilGrey,
+              // DEV TEST HELPER
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.pencilGrey,
+                ),
+                onPressed: () async {
+                  try {
+                    await _roomService.addSamplePlayers(roomId: widget.roomId);
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('5 test players added to notebook.'),
+                      ),
+                    );
+                  } catch (e) {
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Failed to add sample players: $e'),
+                      ),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.people_outline, size: 18),
+                label: Text(
+                  'DEV: ADD 5 SAMPLE PLAYERS',
+                  style: GoogleFonts.caveat(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color: AppColors.pencilGrey,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
         );
       },
@@ -495,8 +526,10 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                 if (isHost) ...[
                   const SizedBox(width: 8),
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1,
+                    ),
                     decoration: BoxDecoration(
                       border: Border.all(color: AppColors.redInk),
                       borderRadius: BorderRadius.circular(3),
@@ -526,13 +559,16 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                   if (!mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                        content: Text('Failed to update ready status: $e')),
+                      content: Text('Failed to update ready status: $e'),
+                    ),
                   );
                 }
               },
               child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: isReady
                       ? AppColors.pencilGreenFill
@@ -549,7 +585,9 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                   children: [
                     if (isReady) ...[
                       const HandwrittenCheckMark(
-                          color: AppColors.ballpointBlue, size: 14),
+                        color: AppColors.ballpointBlue,
+                        size: 14,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         'READY',
@@ -578,7 +616,9 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
               children: [
                 if (isReady) ...[
                   const HandwrittenCheckMark(
-                      color: AppColors.penGreen, size: 16),
+                    color: AppColors.penGreen,
+                    size: 16,
+                  ),
                   const SizedBox(width: 4),
                   Text(
                     'Ready',
