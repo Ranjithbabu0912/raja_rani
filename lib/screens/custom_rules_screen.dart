@@ -14,39 +14,50 @@ class CustomRulesScreen extends StatelessWidget {
       children: [
         TopBar(onBack: () => Navigator.of(context).pop()),
         Positioned(
-          left: 202,
-          top: 108,
-          width: 440,
-          height: 190,
+          left: 182,
+          top: 76,
+          width: 480,
+          height: 260,
           child: NotebookCard(
-            width: 440,
-            height: 190,
+            width: 480,
+            height: 260,
             hatch: NotebookHatchStyle.yellow,
             rotationDegrees: -0.6,
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(
-                  'Custom rules coming soon',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.kalam(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.inkNavy,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Custom rules coming soon',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.kalam(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.inkNavy,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 10),
-                Text(
-                  'Classic Raja -> Rani -> Manthiri -> Sippai -> Police -> Thirudan rules are active in standard rooms.',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.caveat(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.captionGrey,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: SizedBox(
+                      width: 420,
+                      child: Text(
+                        'Classic Raja -> Rani -> Manthiri -> Sippai -> Police -> Thirudan rules are active in standard rooms.',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.caveat(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.captionGrey,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 16),
                 NotebookCard(
                   width: 140,
                   height: 44,

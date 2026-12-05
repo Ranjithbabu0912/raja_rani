@@ -326,10 +326,8 @@ class _NotebookCardState extends State<NotebookCard> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) {
-            setState(() => _pressed = false);
-            widget.onTap?.call();
-          },
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTap: widget.onTap,
           onTapCancel: () => setState(() => _pressed = false),
           child: cardBody,
         ),
@@ -1108,27 +1106,34 @@ class TopBar extends StatelessWidget {
         children: [
           Positioned(
             left: 142,
-            top: 44,
+            top: 30,
             width: 560,
-            height: 302,
+            height: 330,
             child: NotebookCard(
               backgroundColor: AppColors.cardWhite,
               shadowOffset: const Offset(4, 6),
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'HOW TO PLAY — ROLE HIERARCHY',
-                        style: GoogleFonts.kalam(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.inkNavy,
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'HOW TO PLAY — ROLE HIERARCHY',
+                            style: GoogleFonts.kalam(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.inkNavy,
+                            ),
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 10),
                       NotebookIconButton(
                         icon: NotebookIconType.close,
                         onTap: () => Navigator.of(ctx).pop(),
@@ -1141,7 +1146,7 @@ class TopBar extends StatelessWidget {
                       crossAxisCount: 3,
                       mainAxisSpacing: 8,
                       crossAxisSpacing: 8,
-                      childAspectRatio: 2.35,
+                      childAspectRatio: 2.1,
                       children: [
                         for (final item in roles)
                           NotebookCard(
@@ -1152,26 +1157,32 @@ class TopBar extends StatelessWidget {
                               horizontal: 8,
                               vertical: 4,
                             ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  '${item.$1} (${item.$2})',
-                                  style: GoogleFonts.kalam(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.inkNavy,
-                                  ),
+                            child: Center(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      '${item.$1} (${item.$2})',
+                                      style: GoogleFonts.kalam(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.inkNavy,
+                                      ),
+                                    ),
+                                    Text(
+                                      item.$3,
+                                      style: GoogleFonts.caveat(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.captionGrey,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                Text(
-                                  item.$3,
-                                  style: GoogleFonts.caveat(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.captionGrey,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
                           ),
                       ],
@@ -1484,7 +1495,8 @@ void showNotebookSnackBar(
           ),
         ),
         backgroundColor: isError ? AppColors.warningRed : AppColors.inkNavy,
-        behavior: SnackBarBehavior.floating,
+        behavior: SnackBarBehavior.fixed,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         duration: const Duration(seconds: 3),
       ),
     );

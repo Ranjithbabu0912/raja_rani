@@ -117,6 +117,7 @@ class _LoginScreenState extends State<LoginScreen>
             height: 60,
             backgroundColor: AppColors.cardWhite,
             rotationDegrees: -0.6,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             onTap: _handleGoogleSignIn,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -126,12 +127,17 @@ class _LoginScreenState extends State<LoginScreen>
                   painter: GoogleMarkPainter(),
                 ),
                 const SizedBox(width: 12),
-                Text(
-                  'Continue with Google',
-                  style: GoogleFonts.kalam(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.inkNavy,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Continue with Google',
+                      style: GoogleFonts.kalam(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.inkNavy,
+                      ),
+                    ),
                   ),
                 ),
               ],

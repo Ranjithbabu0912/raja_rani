@@ -50,8 +50,20 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
   }
 
   String _roundKey() {
-    final round = (widget.roomData['roundCurrent'] as num?)?.toInt() ?? 1;
+    final round =
+        ((widget.roomData['currentRound'] ?? widget.roomData['round']) as num?)
+            ?.toInt() ??
+        1;
     return '${widget.currentUserId ?? ''}:$round';
+  }
+
+  String? _selectionPlayerId(dynamic entry) {
+    if (entry is String) return entry;
+    if (entry is Map) {
+      final pid = entry['playerId'] ?? entry['uid'] ?? entry['id'];
+      return pid?.toString();
+    }
+    return null;
   }
 
   QueryDocumentSnapshot<Map<String, dynamic>>? _findPlayerDoc(String? uid) {
@@ -67,11 +79,12 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
     Map<String, dynamic> data,
     Map<String, dynamic> selections,
   ) {
+    if (data['selectedCardIndex'] != null) return true;
     if (data['hasSelectedCard'] == true) return true;
     final String? role = data['role'] as String?;
     if (role != null && role.isNotEmpty) return true;
     for (final val in selections.values) {
-      if (val == playerId) return true;
+      if (_selectionPlayerId(val) == playerId) return true;
     }
     return false;
   }
@@ -91,8 +104,10 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
   @override
   void didUpdateWidget(covariant CardSelectionWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final oldRound = oldWidget.roomData['roundCurrent'];
-    final newRound = widget.roomData['roundCurrent'];
+    final oldRound =
+        oldWidget.roomData['currentRound'] ?? oldWidget.roomData['round'];
+    final newRound =
+        widget.roomData['currentRound'] ?? widget.roomData['round'];
     if (oldRound != newRound ||
         oldWidget.currentUserId != widget.currentUserId) {
       _revealedForPlayerAndRound = null;
@@ -292,14 +307,20 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
                           top: chitPlacements[i].top,
                           width: 48,
                           height: 44,
-                          child: _FoldedCreamChit(
-                            index: i,
-                            angleDegrees: chitPlacements[i].angle,
-                            takenBy: selections['$i'] as String?,
-                            isMine:
-                                myUid != null && selections['$i'] == myUid,
-                            isLoading: _selectingIndex == i,
-                            onTap: () => _onChitTap(i),
+                          child: Builder(
+                            builder: (context) {
+                              final pickerId = _selectionPlayerId(
+                                selections['$i'],
+                              );
+                              return _FoldedCreamChit(
+                                index: i,
+                                angleDegrees: chitPlacements[i].angle,
+                                takenBy: pickerId,
+                                isMine: myUid != null && pickerId == myUid,
+                                isLoading: _selectingIndex == i,
+                                onTap: () => _onChitTap(i),
+                              );
+                            },
                           ),
                         ),
                     ],
