@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import '../utils/app_theme.dart';
 
 /// Reusable Hand-drawn Pen Marks and Annotations for Raja Rani Notebook Theme.
