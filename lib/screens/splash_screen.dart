@@ -1,213 +1,153 @@
+import 'dart:math' as math;
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../utils/app_theme.dart';
-import '../widgets/handdrawn_components.dart';
+import '../widgets/notebook_stage.dart';
 import 'lobby_screen.dart';
+import 'login_screen.dart';
 
-class SplashScreen extends StatefulWidget {
-  const SplashScreen({super.key});
+/// Screen 1 — Start screen on the `844 x 390` notebook stage.
+class SplashScreen extends StatelessWidget {
+  final bool Function()? hasActiveSessionOverride;
 
-  @override
-  State<SplashScreen> createState() => _SplashScreenState();
-}
+  const SplashScreen({super.key, this.hasActiveSessionOverride});
 
-class _SplashScreenState extends State<SplashScreen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _penAnimation;
-  late final Animation<double> _subtitleAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    );
-
-    _penAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.0, 0.6, curve: Curves.easeOut),
-      ),
-    );
-
-    _subtitleAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.5, 1.0, curve: Curves.easeIn),
-      ),
-    );
-
-    _controller.forward();
-
-    // Auto navigate after 2.5 seconds
-    Future.delayed(const Duration(milliseconds: 2500), () {
-      if (mounted) {
-        _navigateToLobby();
-      }
-    });
+  bool _hasActiveSession() {
+    if (hasActiveSessionOverride != null) {
+      return hasActiveSessionOverride!();
+    }
+    try {
+      return FirebaseAuth.instance.currentUser != null;
+    } catch (_) {
+      return false;
+    }
   }
 
-  void _navigateToLobby() {
-    Navigator.of(context).pushReplacement(
-      PageRouteBuilder(
-        pageBuilder: (context, animation, secondaryAnimation) =>
-            const LobbyScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return FadeTransition(opacity: animation, child: child);
-        },
-        transitionDuration: const Duration(milliseconds: 500),
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
+  void _handleStart(BuildContext context) {
+    final Widget destination = _hasActiveSession()
+        ? const LobbyScreen()
+        : const LoginScreen();
+    Navigator.of(
+      context,
+    ).pushReplacement(MaterialPageRoute(builder: (_) => destination));
   }
 
   @override
   Widget build(BuildContext context) {
-    return NotebookPaperPage(
-      child: GestureDetector(
-        onTap: _navigateToLobby,
-        behavior: HitTestBehavior.opaque,
-        child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.8,
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (context, child) {
-              return Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  // Crown Doodles
-                  const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      HandDrawnCrown(width: 34, height: 24),
-                      SizedBox(width: 48),
-                      HandDrawnCrown(width: 34, height: 24),
-                    ],
+    return NotebookStage(
+      children: [
+        Positioned(
+          left: 222,
+          top: 84,
+          width: 400,
+          height: 84,
+          child: Transform.rotate(
+            angle: -1.2 * math.pi / 180.0,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                const Positioned.fill(
+                  child: CustomPaint(painter: _HighlighterBandPainter()),
+                ),
+                Text(
+                  'RAJA RANI',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.kalam(
+                    fontSize: 54,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 4,
+                    color: AppColors.inkNavy,
+                    height: 1.0,
                   ),
-                  const SizedBox(height: 12),
-
-                  // Animated Handwritten Title: RAJA RANI
-                  Opacity(
-                    opacity: _penAnimation.value,
-                    child: Transform.scale(
-                      scale: 0.9 + (_penAnimation.value * 0.1),
-                      child: Column(
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                '\\ \\ ',
-                                style: GoogleFonts.kalam(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.ballpointBlue
-                                      .withValues(alpha: 0.6),
-                                ),
-                              ),
-                              Text(
-                                'RAJA RANI',
-                                textAlign: TextAlign.center,
-                                style: GoogleFonts.kalam(
-                                  fontSize: 42,
-                                  fontWeight: FontWeight.w900,
-                                  color: AppColors.ballpointBlue,
-                                  letterSpacing: 3.5,
-                                ),
-                              ),
-                              Text(
-                                ' / /',
-                                style: GoogleFonts.kalam(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.ballpointBlue
-                                      .withValues(alpha: 0.6),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-
-                          // Hand-drawn double red underline
-                          HandDrawnUnderline(
-                            width: 180 * _penAnimation.value,
-                            isDouble: true,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 24),
-
-                  // Subtitle writing: "KANDUPUDI?"
-                  Opacity(
-                    opacity: _subtitleAnimation.value,
-                    child: Column(
-                      children: [
-                        Text(
-                          '"KANDUPUDI?"',
-                          textAlign: TextAlign.center,
-                          style: GoogleFonts.kalam(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.ballpointBlue,
-                            letterSpacing: 2.0,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          'Traditional Paper Role Game',
-                          textAlign: TextAlign.center,
-                          style: GoogleFonts.caveat(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.pencilGrey,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 64),
-
-                  // Tap prompt note
-                  Opacity(
-                    opacity: _subtitleAnimation.value,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(
-                          Icons.touch_app,
-                          color: AppColors.penGreen,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Tap notebook sheet to start game...',
-                          style: GoogleFonts.caveat(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.penGreen,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            },
+                ),
+              ],
+            ),
           ),
         ),
-      ),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 186,
+          child: Text(
+            'Six chits. One secret court.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.caveat(
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1,
+              color: AppColors.captionGrey,
+              height: 1.1,
+            ),
+          ),
+        ),
+        Positioned(
+          left: 322,
+          top: 268,
+          width: 200,
+          height: 60,
+          child: NotebookCard(
+            width: 200,
+            height: 60,
+            hatch: NotebookHatchStyle.green,
+            rotationDegrees: -1.0,
+            onTap: () => _handleStart(context),
+            child: Center(
+              child: Text(
+                'Start',
+                style: GoogleFonts.kalam(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.inkNavy,
+                  height: 1.0,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
+}
+
+class _HighlighterBandPainter extends CustomPainter {
+  const _HighlighterBandPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fill = Paint()
+      ..color = AppColors.hatchYellowDark
+      ..style = PaintingStyle.fill;
+
+    final innerFill = Paint()
+      ..color = AppColors.hatchYellowLight.withValues(alpha: 0.6)
+      ..style = PaintingStyle.fill;
+
+    final w = size.width;
+    final h = size.height;
+
+    final path = Path()
+      ..moveTo(8, 10)
+      ..quadraticBezierTo(w * 0.45, 2, w - 6, 8)
+      ..quadraticBezierTo(w, h * 0.50, w - 10, h - 8)
+      ..quadraticBezierTo(w * 0.52, h - 2, 10, h - 10)
+      ..quadraticBezierTo(2, h * 0.48, 8, 10)
+      ..close();
+
+    canvas.drawPath(path, fill);
+
+    final innerRect = RRect.fromLTRBR(
+      14,
+      14,
+      w - 14,
+      h - 14,
+      const Radius.circular(8),
+    );
+    canvas.drawRRect(innerRect, innerFill);
+  }
+
+  @override
+  bool shouldRepaint(covariant _HighlighterBandPainter oldDelegate) => false;
 }
