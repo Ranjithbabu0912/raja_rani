@@ -18,6 +18,7 @@ class CardSelectionWidget extends StatefulWidget {
   final String? currentUserId;
   final Widget? floatingDebugChip;
   final RoomService? roomService;
+  final void Function(String playerName, String role, int points)? onRevealRole;
 
   const CardSelectionWidget({
     super.key,
@@ -27,6 +28,7 @@ class CardSelectionWidget extends StatefulWidget {
     required this.currentUserId,
     this.floatingDebugChip,
     this.roomService,
+    this.onRevealRole,
   });
 
   @override
@@ -139,8 +141,7 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
         playerId: playerId,
         cardIndex: cardIndex,
       );
-      if (!mounted) return;
-      await _openSecretRoleModalAfterPick(playerId);
+      await _openSecretRoleModalAfterPick(playerId, cardIndex);
     } catch (e) {
       if (!mounted) return;
       showNotebookSnackBar(
@@ -153,7 +154,10 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
     }
   }
 
-  Future<void> _openSecretRoleModalAfterPick(String playerId) async {
+  Future<void> _openSecretRoleModalAfterPick(
+    String playerId,
+    int cardIndex,
+  ) async {
     String? roleStr;
     String playerName = 'Player';
 
@@ -165,6 +169,16 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
     }
 
     if (roleStr == null || roleStr.isEmpty) {
+      final secretCards = widget.roomData['secretCards'];
+      if (secretCards is Map) {
+        final cardInfo = secretCards['$cardIndex'];
+        if (cardInfo is Map) {
+          roleStr = cardInfo['role']?.toString();
+        }
+      }
+    }
+
+    if ((roleStr == null || roleStr.isEmpty) && mounted) {
       try {
         final fetched = await FirebaseFirestore.instance
             .collection('rooms')
@@ -180,7 +194,16 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
       } catch (_) {}
     }
 
-    if (!mounted || roleStr == null || roleStr.isEmpty) return;
+    if (roleStr == null || roleStr.isEmpty) return;
+    final parsed = _parseRole(roleStr);
+    final int points = parsed?.points ?? 0;
+    final String displayRole = (parsed?.displayName ?? roleStr).toUpperCase();
+
+    if (widget.onRevealRole != null) {
+      widget.onRevealRole!(playerName, displayRole, points);
+      return;
+    }
+    if (!mounted) return;
     _showRoleDialogOnce(playerName: playerName, roleStr: roleStr);
   }
 
@@ -309,16 +332,17 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
                           height: 44,
                           child: Builder(
                             builder: (context) {
+                              final int cardNumber = i + 1;
                               final pickerId = _selectionPlayerId(
-                                selections['$i'],
+                                selections['$cardNumber'],
                               );
                               return _FoldedCreamChit(
                                 index: i,
                                 angleDegrees: chitPlacements[i].angle,
                                 takenBy: pickerId,
                                 isMine: myUid != null && pickerId == myUid,
-                                isLoading: _selectingIndex == i,
-                                onTap: () => _onChitTap(i),
+                                isLoading: _selectingIndex == cardNumber,
+                                onTap: () => _onChitTap(cardNumber),
                               );
                             },
                           ),

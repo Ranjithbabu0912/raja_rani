@@ -454,6 +454,19 @@ class _GameScreenState extends State<GameScreen> {
                 currentUserId: activePlayerId,
                 floatingDebugChip: debugChip,
                 roomService: widget.roomService,
+                onRevealRole: (playerName, role, points) {
+                  if (!mounted) return;
+                  showDialog<void>(
+                    context: context,
+                    barrierDismissible: false,
+                    barrierColor: AppColors.modalBarrier,
+                    builder: (_) => SecretRoleRevealDialog(
+                      playerName: playerName,
+                      role: role,
+                      points: points,
+                    ),
+                  );
+                },
               );
             }
 

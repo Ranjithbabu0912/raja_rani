@@ -211,7 +211,7 @@ void main() {
           roomId: 'CHIT66',
           status: 'roleSelection',
           cardSelections: {
-            '0': {'playerId': 'p2', 'playerName': 'Priya'},
+            '1': {'playerId': 'p2', 'playerName': 'Priya'},
           },
         );
         final auth = MockFirebaseAuth(
@@ -489,6 +489,89 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('HOW TO PLAY — ROLE HIERARCHY'), findsOneWidget);
       expect(find.text('Raja (5000 pts)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('All 6 chits use 1-based cardIndex so last player can pick card 6', (
+      tester,
+    ) async {
+      final firestore = FakeFirebaseFirestore();
+      await firestore.collection('rooms').doc('PICK6').set({
+        'hostId': 'p1',
+        'status': 'roleSelection',
+        'currentRound': 1,
+        'roundsTotal': 3,
+        'cardSelections': {
+          '1': {'playerId': 'p2', 'playerName': 'Priya'},
+          '2': {'playerId': 'p3', 'playerName': 'Karthik'},
+          '3': {'playerId': 'p4', 'playerName': 'Meera'},
+          '4': {'playerId': 'p5', 'playerName': 'Vikram'},
+          '5': {'playerId': 'p6', 'playerName': 'Divya'},
+        },
+        'secretCards': {
+          '1': {'role': 'Raja', 'rolePoints': 5000},
+          '2': {'role': 'Rani', 'rolePoints': 3000},
+          '3': {'role': 'Manthiri', 'rolePoints': 2000},
+          '4': {'role': 'Sippai', 'rolePoints': 1000},
+          '5': {'role': 'Police', 'rolePoints': 500},
+          '6': {'role': 'Thirudan', 'rolePoints': 0},
+        },
+      });
+      const names = ['Arjun', 'Priya', 'Karthik', 'Meera', 'Vikram', 'Divya'];
+      for (int i = 0; i < 6; i++) {
+        await firestore
+            .collection('rooms')
+            .doc('PICK6')
+            .collection('players')
+            .doc('p${i + 1}')
+            .set({
+              'name': names[i],
+              'role': i == 0 ? '' : 'Assigned',
+              'isReady': true,
+              'score': 0,
+              'roundScore': 0,
+              'joinedAt': Timestamp.fromDate(DateTime(2026, 1, 1, 10, i)),
+            });
+      }
+
+      final auth = MockFirebaseAuth(
+        signedIn: true,
+        mockUser: MockUser(uid: 'p1', displayName: 'Arjun'),
+      );
+      final service = RoomService(firestore: firestore, auth: auth);
+      final roomSnap = await firestore.collection('rooms').doc('PICK6').get();
+      final playersSnap = await firestore
+          .collection('rooms')
+          .doc('PICK6')
+          .collection('players')
+          .orderBy('joinedAt', descending: false)
+          .get();
+
+      await _pumpAtSize(
+        tester,
+        const Size(844, 390),
+        CardSelectionWidget(
+          roomId: 'PICK6',
+          roomData: roomSnap.data()!,
+          playerDocs: playersSnap.docs,
+          currentUserId: 'p1',
+          roomService: service,
+        ),
+      );
+
+      // Tap the 6th chit (previously cardIndex 0 failed with Invalid card selection)
+      await tester.tap(find.bySemanticsLabel('Folded chit 6'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final updatedRoom = await firestore.collection('rooms').doc('PICK6').get();
+      expect(updatedRoom.data()?['status'], 'playing');
+      expect(
+        (updatedRoom.data()?['cardSelections'] as Map)['6']?['playerId'],
+        'p1',
+      );
+      expect(find.text('KEEP IT SECRET!'), findsOneWidget);
+      expect(find.text('THIRUDAN · 0 PTS'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
