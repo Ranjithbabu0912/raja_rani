@@ -1061,7 +1061,7 @@ class _PencilBoxPainter extends CustomPainter {
   bool shouldRepaint(covariant _PencilBoxPainter oldDelegate) => false;
 }
 
-/// Notebook Score Table Widget matching Reference Image #2 exactly!
+/// Landscape Notebook Score Table Widget for Screen 10 (600px stage table).
 class NotebookScoreTable extends StatelessWidget {
   final List<Map<String, dynamic>> playerScores;
   final bool isFinalScore;
@@ -1074,12 +1074,10 @@ class NotebookScoreTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Collect all round numbers from all player data entries
     final Set<int> allRounds = {};
     for (final p in playerScores) {
       if (p['roundScores'] is Map<int, int>) {
-        final Map<int, int> rMap = p['roundScores'] as Map<int, int>;
-        allRounds.addAll(rMap.keys);
+        allRounds.addAll((p['roundScores'] as Map<int, int>).keys);
       }
     }
 
@@ -1087,220 +1085,197 @@ class NotebookScoreTable extends StatelessWidget {
         ? [1]
         : (allRounds.toList()..sort());
 
-    return CustomPaint(
-      painter: _PencilBoxPainter(),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Table Header: FINAL SCORE SHEET ... TOTAL SCORE
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final double roundColWidth = sortedRoundNumbers.length <= 4
+        ? (296.0 / sortedRoundNumbers.length)
+        : 64.0;
+
+    return NotebookCard(
+      width: 600,
+      height: 248,
+      backgroundColor: AppColors.cardWhite,
+      shadowOffset: const Offset(3, 4),
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          // Yellow Header Row
+          Container(
+            height: 36,
+            decoration: const BoxDecoration(
+              color: AppColors.hatchYellowDark,
+              border: Border(
+                bottom: BorderSide(color: AppColors.inkNavy, width: 2.2),
+              ),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isFinalScore ? 'FINAL SCORE SHEET' : 'SCORE BOARD',
-                      style: GoogleFonts.kalam(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.ballpointBlue,
-                        letterSpacing: 1.0,
-                      ),
+                SizedBox(
+                  width: 52,
+                  child: Text(
+                    'RANK',
+                    style: GoogleFonts.kalam(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.inkNavy,
                     ),
-                    const SizedBox(height: 2),
-                    const HandDrawnUnderline(width: 140, isDouble: false),
-                  ],
+                  ),
                 ),
-                Text(
-                  'TOTAL SCORE',
-                  style: GoogleFonts.kalam(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.redInk,
-                    letterSpacing: 0.8,
+                SizedBox(
+                  width: 146,
+                  child: Text(
+                    'PLAYER',
+                    style: GoogleFonts.kalam(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.inkNavy,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final rNum in sortedRoundNumbers)
+                          SizedBox(
+                            width: roundColWidth,
+                            child: Text(
+                              'R$rNum',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.kalam(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.inkNavy,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 78,
+                  child: Text(
+                    'TOTAL',
+                    textAlign: TextAlign.right,
+                    style: GoogleFonts.kalam(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.inkNavy,
+                    ),
                   ),
                 ),
               ],
             ),
+          ),
 
-            const SizedBox(height: 16),
-
-            // Table Column Headers: Rank | Player Name | R1 | R2 ... | TOTAL
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-              decoration: const BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: AppColors.blueRuling, width: 1.2),
-                ),
-              ),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 36,
-                    child: Text(
-                      'Rank',
-                      style: GoogleFonts.kalam(
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.ballpointBlue,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      'Player Name',
-                      style: GoogleFonts.kalam(
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.ballpointBlue,
-                      ),
-                    ),
-                  ),
-                  ...sortedRoundNumbers.map((rNum) {
-                    return Expanded(
-                      flex: 2,
-                      child: Text(
-                        'R$rNum',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.kalam(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.ballpointBlue,
-                        ),
-                      ),
-                    );
-                  }),
-                  Expanded(
-                    flex: 2,
-                    child: Text(
-                      'TOTAL',
-                      textAlign: TextAlign.right,
-                      style: GoogleFonts.kalam(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.penGreen,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Table Body Rows
-            Column(
-              children: List.generate(playerScores.length, (index) {
+          // Player Rows (6 players fit cleanly within 212px)
+          Expanded(
+            child: ListView.builder(
+              padding: EdgeInsets.zero,
+              itemCount: playerScores.length,
+              itemBuilder: (context, index) {
                 final item = playerScores[index];
-                final String name = item['name'] ?? 'Player';
+                final String name = (item['name'] as String?) ?? 'Player';
                 final Map<int, int> roundScoresMap =
                     (item['roundScores'] is Map<int, int>)
                     ? item['roundScores'] as Map<int, int>
-                    : {};
-                final int legacyRoundPts = item['roundPoints'] ?? 0;
-                final int totalPts = item['totalPoints'] ?? 0;
+                    : const {};
+                final int legacyRoundPts = (item['roundPoints'] as int?) ?? 0;
+                final int totalPts = (item['totalPoints'] as int?) ?? 0;
                 final int rank = index + 1;
+                final bool isWinner = rank == 1 && isFinalScore;
 
                 return Container(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 8,
-                    horizontal: 4,
-                  ),
-                  decoration: const BoxDecoration(
-                    border: Border(
+                  height: 34,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: isWinner
+                        ? AppColors.hatchYellowLight
+                        : (index.isOdd
+                              ? AppColors.notebookPaper.withValues(alpha: 0.55)
+                              : AppColors.cardWhite),
+                    border: const Border(
                       bottom: BorderSide(
-                        color: AppColors.blueRuling,
-                        width: 0.8,
+                        color: AppColors.notebookLine,
+                        width: 1.0,
                       ),
                     ),
                   ),
                   child: Row(
                     children: [
-                      // Circled Rank Number (1) in red, (2), (3)...
                       SizedBox(
-                        width: 36,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Container(
-                            width: 24,
-                            height: 24,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: rank == 1
-                                    ? AppColors.redInk
-                                    : AppColors.ballpointBlue,
-                                width: 1.4,
-                              ),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              '$rank',
-                              style: GoogleFonts.kalam(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: rank == 1
-                                    ? AppColors.redInk
-                                    : AppColors.ballpointBlue,
-                              ),
-                            ),
+                        width: 52,
+                        child: Text(
+                          isWinner ? '★ #1' : '#$rank',
+                          style: GoogleFonts.kalam(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                            color: isWinner
+                                ? AppColors.warningRed
+                                : AppColors.inkNavy,
                           ),
                         ),
                       ),
-                      // Player Name
-                      Expanded(
-                        flex: 3,
+                      SizedBox(
+                        width: 146,
                         child: Text(
                           name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.patrickHand(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.ballpointBlue,
+                            fontSize: 15,
+                            fontWeight: isWinner
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                            color: AppColors.inkNavy,
                           ),
                         ),
                       ),
-                      // Dynamic Round Score Cells (+5000) for R1, R2, R3...
-                      ...sortedRoundNumbers.map((rNum) {
-                        final rPts = roundScoresMap.containsKey(rNum)
-                            ? roundScoresMap[rNum]!
-                            : (rNum == 1 ? legacyRoundPts : 0);
-                        return Expanded(
-                          flex: 2,
-                          child: Text(
-                            '+$rPts',
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.patrickHand(
-                              fontSize: 14,
-                              color: AppColors.pencilGrey,
-                            ),
-                          ),
-                        );
-                      }),
-                      // Total Score
                       Expanded(
-                        flex: 2,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final rNum in sortedRoundNumbers)
+                                SizedBox(
+                                  width: roundColWidth,
+                                  child: Text(
+                                    roundScoresMap.containsKey(rNum)
+                                        ? '+${roundScoresMap[rNum]}'
+                                        : (rNum == 1 ? '+$legacyRoundPts' : '-'),
+                                    textAlign: TextAlign.center,
+                                    style: GoogleFonts.patrickHand(
+                                      fontSize: 13,
+                                      color: AppColors.captionGrey,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 78,
                         child: Text(
                           '$totalPts',
                           textAlign: TextAlign.right,
                           style: GoogleFonts.kalam(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.ballpointBlue,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900,
+                            color: isWinner
+                                ? AppColors.penGreen
+                                : AppColors.inkNavy,
                           ),
                         ),
                       ),
                     ],
                   ),
                 );
-              }),
+              },
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

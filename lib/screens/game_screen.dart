@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -5,439 +7,471 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../components/card_selection_widget.dart';
-import '../components/rr_loader.dart';
+import '../models/game_role.dart';
 import '../services/room_service.dart';
 import '../utils/app_theme.dart';
 import '../widgets/handdrawn_components.dart';
-import '../widgets/torn_paper_chit.dart';
+import 'lobby_screen.dart';
+import 'room_lobby_screen.dart';
 
+/// Screens 8, 9, and 10 — Active Gameplay, Waiting Turn, Round Result, and Score Board.
 class GameScreen extends StatefulWidget {
   final String roomId;
+  final RoomService? roomService;
+  final Stream<DocumentSnapshot<Map<String, dynamic>>>? roomStream;
+  final Stream<QuerySnapshot<Map<String, dynamic>>>? playersStream;
+  final String? currentUserIdOverride;
 
-  const GameScreen({super.key, required this.roomId});
+  const GameScreen({
+    super.key,
+    required this.roomId,
+    this.roomService,
+    this.roomStream,
+    this.playersStream,
+    this.currentUserIdOverride,
+  });
 
   @override
   State<GameScreen> createState() => _GameScreenState();
 }
 
 class _GameScreenState extends State<GameScreen> {
-  final RoomService _roomService = RoomService();
-
-  String? _selectedPlayerId;
-  bool _isProcessingGuess = false;
-
-  // Toggle for Developer / Test mode controls
+  RoomService? _lazyRoomService;
   bool _isDevTestMode = kDebugMode;
+  String? _selectedPlayerId;
+  bool _isGuessing = false;
+  bool _isStartingNextRound = false;
+  bool _isCreatingPlayAgain = false;
 
-  late final Stream<DocumentSnapshot> _roomStream;
-  late final Stream<QuerySnapshot> _playersStream;
+  RoomService get _roomService =>
+      widget.roomService ?? (_lazyRoomService ??= RoomService());
 
-  @override
-  void initState() {
-    super.initState();
-    final roomRef = FirebaseFirestore.instance
-        .collection('rooms')
-        .doc(widget.roomId);
-    _roomStream = roomRef.snapshots();
-    _playersStream = roomRef
-        .collection('players')
-        .orderBy('joinedAt')
-        .snapshots();
+  String? get _authUserId {
+    if (widget.currentUserIdOverride != null) {
+      return widget.currentUserIdOverride;
+    }
+    try {
+      return FirebaseAuth.instance.currentUser?.uid;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Stream<DocumentSnapshot<Map<String, dynamic>>> get _roomStream {
+    return widget.roomStream ??
+        FirebaseFirestore.instance
+            .collection('rooms')
+            .doc(widget.roomId)
+            .snapshots();
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> get _playersStream {
+    return widget.playersStream ??
+        FirebaseFirestore.instance
+            .collection('rooms')
+            .doc(widget.roomId)
+            .collection('players')
+            .orderBy('joinedAt', descending: false)
+            .snapshots();
+  }
+
+  QueryDocumentSnapshot<Map<String, dynamic>>? _findPlayerDoc(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+    String? id,
+  ) {
+    if (id == null) return null;
+    for (final doc in docs) {
+      if (doc.id == id) return doc;
+    }
+    return null;
+  }
+
+  String _resolveActivePlayerId(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    if (kDebugMode && _isDevTestMode && _selectedPlayerId != null) {
+      if (_findPlayerDoc(docs, _selectedPlayerId) != null) {
+        return _selectedPlayerId!;
+      }
+    }
+    final authUid = _authUserId;
+    if (authUid != null && _findPlayerDoc(docs, authUid) != null) {
+      return authUid;
+    }
+    if (docs.isNotEmpty) return docs.first.id;
+    return authUid ?? '';
+  }
+
+  GameRole? _parseRole(String? roleStr) {
+    if (roleStr == null || roleStr.isEmpty) return null;
+    final lower = roleStr.toLowerCase();
+    for (final r in GameRole.values) {
+      if (r.name.toLowerCase() == lower ||
+          r.displayName.toLowerCase() == lower) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  bool _isRoleCompleted(List<String> completedRoles, String? role) {
+    if (role == null || role.isEmpty) return false;
+    final lower = role.toLowerCase();
+    for (final done in completedRoles) {
+      if (done.toLowerCase() == lower) return true;
+    }
+    return false;
+  }
+
+  Widget? _buildDebugChip(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> playerDocs,
+    String activePlayerId,
+  ) {
+    if (!kDebugMode) return null;
+    return FloatingDebugChip(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GestureDetector(
+            onTap: () {
+              setState(() {
+                _isDevTestMode = !_isDevTestMode;
+                if (!_isDevTestMode) {
+                  _selectedPlayerId = _authUserId;
+                }
+              });
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: _isDevTestMode
+                    ? AppColors.hatchYellowDark
+                    : AppColors.cardWhite,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                _isDevTestMode ? 'DEV: ON' : 'DEV: OFF',
+                style: GoogleFonts.kalam(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.inkNavy,
+                ),
+              ),
+            ),
+          ),
+          if (_isDevTestMode && playerDocs.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value:
+                    activePlayerId.isNotEmpty &&
+                        _findPlayerDoc(playerDocs, activePlayerId) != null
+                    ? activePlayerId
+                    : playerDocs.first.id,
+                dropdownColor: AppColors.cardWhite,
+                isDense: true,
+                iconEnabledColor: AppColors.cardWhite,
+                style: GoogleFonts.patrickHand(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.inkNavy,
+                ),
+                selectedItemBuilder: (context) => [
+                  for (final doc in playerDocs)
+                    Center(
+                      child: Text(
+                        (doc.data()['name'] as String?) ?? 'Player',
+                        style: GoogleFonts.patrickHand(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.cardWhite,
+                        ),
+                      ),
+                    ),
+                ],
+                items: [
+                  for (final doc in playerDocs)
+                    DropdownMenuItem<String>(
+                      value: doc.id,
+                      child: Text((doc.data()['name'] as String?) ?? 'Player'),
+                    ),
+                ],
+                onChanged: (newId) {
+                  if (newId != null) {
+                    setState(() => _selectedPlayerId = newId);
+                  }
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleGuess(
+    String targetPlayerId,
+    String guessingPlayerId,
+  ) async {
+    if (_isGuessing || guessingPlayerId.isEmpty) return;
+    setState(() => _isGuessing = true);
+    try {
+      final result = await _roomService.makeGuess(
+        roomId: widget.roomId,
+        guessingPlayerId: guessingPlayerId,
+        targetPlayerId: targetPlayerId,
+      );
+      if (!mounted) return;
+      final bool isCorrect = result['isCorrect'] == true;
+      final String guesserName =
+          (result['guessingPlayerName'] as String?) ?? 'You';
+      final String targetName =
+          (result['targetPlayerName'] as String?) ?? 'Player';
+      final String targetRole = (result['targetRole'] as String?) ?? '';
+      final String message = (result['message'] as String?) ?? '';
+
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        barrierColor: AppColors.modalBarrier,
+        builder: (dialogContext) => GuessResultDialog(
+          isCorrect: isCorrect,
+          guesserName: guesserName,
+          targetName: targetName,
+          targetRole: targetRole,
+          message: message,
+          onClose: () => Navigator.of(dialogContext).pop(),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showNotebookSnackBar(
+        context,
+        e.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _isGuessing = false);
+    }
+  }
+
+  Future<void> _handleStartNextRound() async {
+    if (_isStartingNextRound) return;
+    setState(() => _isStartingNextRound = true);
+    try {
+      await _roomService.startNextRound(roomId: widget.roomId);
+    } catch (e) {
+      if (!mounted) return;
+      showNotebookSnackBar(
+        context,
+        e.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _isStartingNextRound = false);
+    }
+  }
+
+  Future<void> _handlePlayAgain(String fallbackName) async {
+    if (_isCreatingPlayAgain) return;
+    setState(() => _isCreatingPlayAgain = true);
+    try {
+      final name = PlayerSessionStore.playerName.value.trim().isNotEmpty
+          ? PlayerSessionStore.playerName.value.trim()
+          : fallbackName;
+      final newRoomId = await _roomService.createRoom(playerName: name);
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => RoomLobbyScreen(roomId: newRoomId)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _handleBackToLobby();
+    } finally {
+      if (mounted) setState(() => _isCreatingPlayAgain = false);
+    }
+  }
+
+  void _handleBackToLobby() {
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    } else {
+      Navigator.of(
+        context,
+      ).pushReplacement(MaterialPageRoute(builder: (_) => const LobbyScreen()));
+    }
+  }
+
+  void _openMySecretChit(String myName, String myRole) {
+    final parsed = _parseRole(myRole);
+    final int points = parsed?.points ?? 0;
+    final String upperRole = (parsed?.displayName ?? myRole).toUpperCase();
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: AppColors.modalBarrier,
+      builder: (_) => SecretRoleRevealDialog(
+        playerName: myName,
+        role: upperRole,
+        points: points,
+      ),
+    );
   }
 
   List<Map<String, dynamic>> _buildPlayerScoreData(
-    List<QueryDocumentSnapshot> players,
     Map<String, dynamic> roomData,
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> playerDocs,
   ) {
-    final Map<String, dynamic> roundHistory =
-        (roomData['roundHistory'] is Map<String, dynamic>)
-        ? Map<String, dynamic>.from(roomData['roundHistory'] as Map)
-        : {};
+    final Map<String, Map<int, int>> roundScoresByPlayer = {};
+    final dynamic rawHistory = roomData['roundHistory'];
 
-    final int currentRound = (roomData['currentRound'] is int)
-        ? roomData['currentRound'] as int
-        : (roomData['round'] is int)
-        ? roomData['round'] as int
-        : int.tryParse(
-                roomData['currentRound']?.toString() ??
-                    roomData['round']?.toString() ??
-                    '1',
-              ) ??
-              1;
+    if (rawHistory is Map) {
+      for (final entry in rawHistory.entries) {
+        final dynamic roundVal = entry.value;
+        if (roundVal is! Map) continue;
 
-    final sortedPlayers = List<QueryDocumentSnapshot>.from(players)
-      ..sort((a, b) {
-        final dataA = a.data() as Map<String, dynamic>;
-        final dataB = b.data() as Map<String, dynamic>;
-        final scoreA = (dataA['score'] is int)
-            ? dataA['score'] as int
-            : int.tryParse(dataA['score']?.toString() ?? '0') ?? 0;
-        final scoreB = (dataB['score'] is int)
-            ? dataB['score'] as int
-            : int.tryParse(dataB['score']?.toString() ?? '0') ?? 0;
-        return scoreB.compareTo(scoreA);
-      });
-
-    return sortedPlayers.map((doc) {
-      final data = doc.data() as Map<String, dynamic>;
-      final playerId = doc.id;
-      final name = data['name']?.toString() ?? 'Player';
-      final overallScore = (data['score'] is int)
-          ? data['score'] as int
-          : int.tryParse(data['score']?.toString() ?? '0') ?? 0;
-
-      final Map<int, int> roundScoresMap = {};
-
-      roundHistory.forEach((key, val) {
-        if (val is Map<String, dynamic>) {
-          final roundNum = val['roundNumber'] is int
-              ? val['roundNumber'] as int
-              : int.tryParse(key.replaceAll('round_', '')) ?? 1;
-          final playersList = val['players'] as List<dynamic>? ?? [];
-          for (final p in playersList) {
-            if (p is Map<String, dynamic> && p['playerId'] == playerId) {
-              final rPts = (p['roundScore'] is int)
-                  ? p['roundScore'] as int
-                  : int.tryParse(p['roundScore']?.toString() ?? '0') ?? 0;
-              roundScoresMap[roundNum] = rPts;
+        final int rNum =
+            (roundVal['roundNumber'] as num?)?.toInt() ??
+            int.tryParse(entry.key.toString().replaceFirst('round_', '')) ??
+            1;
+        final dynamic roundPlayers = roundVal['players'];
+        if (roundPlayers is List) {
+          for (final rp in roundPlayers) {
+            if (rp is! Map) continue;
+            final String? pid = rp['playerId']?.toString();
+            final int rScore = (rp['roundScore'] as num?)?.toInt() ?? 0;
+            if (pid != null) {
+              roundScoresByPlayer.putIfAbsent(pid, () => {})[rNum] = rScore;
             }
           }
         }
-      });
+      }
+    }
 
-      if (!roundScoresMap.containsKey(currentRound)) {
-        final currentRoundPts = (data['roundScore'] is int)
-            ? data['roundScore'] as int
-            : int.tryParse(data['roundScore']?.toString() ?? '0') ?? 0;
-        roundScoresMap[currentRound] = currentRoundPts;
+    final int currentRound =
+        ((roomData['currentRound'] ?? roomData['round']) as num?)?.toInt() ?? 1;
+
+    final list = <Map<String, dynamic>>[];
+    for (final doc in playerDocs) {
+      final data = doc.data();
+      final String name = (data['name'] as String?) ?? 'Player';
+      final int totalPts = (data['score'] as num?)?.toInt() ?? 0;
+      final int liveRoundPts = (data['roundScore'] as num?)?.toInt() ?? 0;
+      final rMap = Map<int, int>.from(roundScoresByPlayer[doc.id] ?? const {});
+      if (!rMap.containsKey(currentRound) && liveRoundPts > 0) {
+        rMap[currentRound] = liveRoundPts;
       }
 
-      return {
-        'playerId': playerId,
+      list.add({
+        'id': doc.id,
         'name': name,
-        'roundScores': roundScoresMap,
-        'totalPoints': overallScore,
-      };
-    }).toList();
-  }
+        'roundPoints': liveRoundPts,
+        'roundScores': rMap,
+        'totalPoints': totalPts,
+      });
+    }
 
-  void _showScoreboardModal(
-    BuildContext context,
-    List<QueryDocumentSnapshot> players,
-    Map<String, dynamic> roomData,
-    int currentRound,
-    int roundsTotal,
-  ) {
-    final playerScores = _buildPlayerScoreData(players, roomData);
-
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFFF7F4EB),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-            side: const BorderSide(color: AppColors.ballpointBlue, width: 2),
-          ),
-          contentPadding: const EdgeInsets.all(12),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              NotebookScoreTable(
-                playerScores: playerScores,
-                isFinalScore: false,
-              ),
-              const SizedBox(height: 16),
-              HandDrawnButton(
-                label: 'CLOSE NOTEBOOK SHEET',
-                pencilFillColor: AppColors.pencilBlueFill,
-                onPressed: () => Navigator.pop(dialogContext),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _revealRoleDialog({
-    required String playerName,
-    required String role,
-    required int points,
-  }) {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        return SecretRoleRevealDialog(
-          playerName: playerName,
-          role: role,
-          points: points,
-        );
-      },
-    );
+    list.sort((a, b) {
+      final cmp = (b['totalPoints'] as int).compareTo(a['totalPoints'] as int);
+      if (cmp != 0) return cmp;
+      return (a['name'] as String).compareTo(b['name'] as String);
+    });
+    return list;
   }
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<DocumentSnapshot>(
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: _roomStream,
       builder: (context, roomSnapshot) {
-        if (roomSnapshot.connectionState == ConnectionState.waiting &&
-            !roomSnapshot.hasData) {
-          return const NotebookPaperPage(
-            child: Center(child: RRLoader(message: 'Opening Notebook...')),
-          );
-        }
-
         if (roomSnapshot.hasError) {
-          return NotebookPaperPage(
-            child: Center(
-              child: Text(
-                'Error loading room:\n${roomSnapshot.error}',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.patrickHand(
-                  color: AppColors.ballpointBlue,
-                  fontSize: 18,
-                ),
-              ),
-            ),
-          );
-        }
-
-        if (!roomSnapshot.hasData || !roomSnapshot.data!.exists) {
-          return NotebookPaperPage(
-            child: Center(
-              child: Text(
-                'Room not found.',
-                style: GoogleFonts.kalam(
-                  color: AppColors.ballpointBlue,
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          );
-        }
-
-        final roomData = roomSnapshot.data!.data() as Map<String, dynamic>;
-
-        final String status = roomData['status']?.toString() ?? 'waiting';
-        final String currentTurnPlayerId =
-            roomData['currentTurnPlayerId']?.toString() ??
-            roomData['currentRajaId']?.toString() ??
-            '';
-        final String currentRole =
-            roomData['currentRole']?.toString() ?? 'Raja';
-        final String currentTargetRole =
-            roomData['currentTargetRole']?.toString() ?? 'Rani';
-        final List<String> completedRoles = List<String>.from(
-          (roomData['completedRoles'] as List<dynamic>?)?.map(
-                (e) => e.toString(),
-              ) ??
-              [],
-        );
-        final Map<String, dynamic>? lastAction =
-            roomData['lastAction'] is Map<String, dynamic>
-            ? roomData['lastAction'] as Map<String, dynamic>
-            : null;
-        final String? lastActionMessage = roomData['lastActionMessage']
-            ?.toString();
-
-        final int currentRound = (roomData['currentRound'] is int)
-            ? roomData['currentRound'] as int
-            : (roomData['round'] is int)
-            ? roomData['round'] as int
-            : int.tryParse(
-                    roomData['currentRound']?.toString() ??
-                        roomData['round']?.toString() ??
-                        '1',
-                  ) ??
-                  1;
-
-        final int roundsTotal = (roomData['roundsTotal'] is int)
-            ? roomData['roundsTotal'] as int
-            : int.tryParse(roomData['roundsTotal']?.toString() ?? '3') ?? 3;
-
-        return StreamBuilder<QuerySnapshot>(
-          stream: _playersStream,
-          builder: (context, playersSnapshot) {
-            if (playersSnapshot.connectionState == ConnectionState.waiting &&
-                !playersSnapshot.hasData) {
-              return const NotebookPaperPage(
-                child: RRLoader(message: 'Loading Notebook...'),
-              );
-            }
-
-            if (playersSnapshot.hasError) {
-              return NotebookPaperPage(
-                child: Center(
-                  child: Text(
-                    'Error loading players:\n${playersSnapshot.error}',
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.patrickHand(
-                      color: AppColors.ballpointBlue,
-                      fontSize: 18,
-                    ),
+          return NotebookStage(
+            children: [
+              TopBar(onBack: _handleBackToLobby),
+              Center(
+                child: Text(
+                  'Error loading game state.',
+                  style: GoogleFonts.kalam(
+                    fontSize: 22,
+                    color: AppColors.warningRed,
                   ),
                 ),
+              ),
+            ],
+          );
+        }
+
+        final roomData = roomSnapshot.data?.data();
+        if (roomData == null) {
+          return NotebookStage(
+            children: [
+              TopBar(onBack: _handleBackToLobby),
+              Center(
+                child: Text(
+                  'Loading table...',
+                  style: GoogleFonts.kalam(
+                    fontSize: 22,
+                    color: AppColors.inkNavy,
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+
+        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: _playersStream,
+          builder: (context, playersSnapshot) {
+            final playerDocs = playersSnapshot.data?.docs ?? const [];
+            if (playerDocs.isEmpty) {
+              return NotebookStage(
+                children: [
+                  TopBar(onBack: _handleBackToLobby),
+                  Center(
+                    child: Text(
+                      'Waiting for players...',
+                      style: GoogleFonts.kalam(
+                        fontSize: 22,
+                        color: AppColors.inkNavy,
+                      ),
+                    ),
+                  ),
+                ],
               );
             }
 
-            final players = playersSnapshot.data?.docs ?? [];
-
-            if (players.isEmpty) {
-              return const NotebookPaperPage(
-                child: Center(child: Text('No players found.')),
-              );
-            }
-
-            final currentUserId = FirebaseAuth.instance.currentUser?.uid;
-
-            // Lock to original logged-in user when DEV mode is OFF
-            if (!_isDevTestMode) {
-              if (currentUserId != null &&
-                  players.any((player) => player.id == currentUserId)) {
-                _selectedPlayerId = currentUserId;
-              }
-            } else {
-              if (_selectedPlayerId == null ||
-                  !players.any((player) => player.id == _selectedPlayerId)) {
-                if (currentUserId != null &&
-                    players.any((player) => player.id == currentUserId)) {
-                  _selectedPlayerId = currentUserId;
-                } else {
-                  _selectedPlayerId = players.first.id;
-                }
-              }
-            }
+            final String status =
+                (roomData['status'] as String?) ?? 'roleSelection';
+            final String activePlayerId = _resolveActivePlayerId(playerDocs);
+            final debugChip = _buildDebugChip(playerDocs, activePlayerId);
 
             if (status == 'roleSelection') {
               return CardSelectionWidget(
                 roomId: widget.roomId,
                 roomData: roomData,
-                players: players,
-                activePlayerId: _selectedPlayerId!,
-                isDevTestMode: _isDevTestMode,
-                onPlayerSwitched: (newPlayerId) {
-                  setState(() {
-                    _selectedPlayerId = newPlayerId;
-                  });
-                },
+                playerDocs: playerDocs,
+                currentUserId: activePlayerId,
+                floatingDebugChip: debugChip,
+                roomService: widget.roomService,
               );
             }
 
-            return NotebookPaperPage(
-              child: Column(
-                children: [
-                  // Notebook Header with Badges & Scoreboard Button
-                  NotebookHeader(
-                    currentRound: currentRound,
-                    totalRounds: roundsTotal,
-                    isDevMode: _isDevTestMode,
-                    onScoreboardTap: () => _showScoreboardModal(
-                      context,
-                      players,
-                      roomData,
-                      currentRound,
-                      roundsTotal,
-                    ),
-                    onDevToggle: kDebugMode
-                        ? () {
-                            setState(() {
-                              _isDevTestMode = !_isDevTestMode;
-                              if (!_isDevTestMode && currentUserId != null) {
-                                if (players.any((p) => p.id == currentUserId)) {
-                                  _selectedPlayerId = currentUserId;
-                                }
-                              }
-                            });
-                          }
-                        : null,
-                  ),
+            if (status == 'round_result' || status == 'completed') {
+              return _buildScoreBoardScreen(
+                roomData: roomData,
+                playerDocs: playerDocs,
+                activePlayerId: activePlayerId,
+                isFinalScore: status == 'completed',
+                debugChip: debugChip,
+              );
+            }
 
-                  Builder(
-                    builder: (context) {
-                      if (status == 'round_result') {
-                        return _buildRoundResultScreen(
-                          context,
-                          players,
-                          roomData,
-                          currentRound,
-                          roundsTotal,
-                        );
-                      }
-
-                      if (status == 'completed') {
-                        return _buildFinalScoreboardScreen(
-                          context,
-                          players,
-                          roomData,
-                          roundsTotal,
-                        );
-                      }
-
-                      final selectedPlayerDoc = players.firstWhere(
-                        (player) => player.id == _selectedPlayerId,
-                      );
-
-                      final selectedData =
-                          selectedPlayerDoc.data() as Map<String, dynamic>;
-                      final selectedName =
-                          selectedData['name']?.toString() ?? 'Player';
-                      final selectedRole =
-                          selectedData['role']?.toString() ?? '';
-                      final selectedPoints = (selectedData['rolePoints'] is int)
-                          ? selectedData['rolePoints'] as int
-                          : int.tryParse(
-                                  selectedData['rolePoints']?.toString() ?? '0',
-                                ) ??
-                                0;
-                      final selectedRoundScore =
-                          (selectedData['roundScore'] is int)
-                          ? selectedData['roundScore'] as int
-                          : int.tryParse(
-                                  selectedData['roundScore']?.toString() ?? '0',
-                                ) ??
-                                0;
-                      final selectedScore = (selectedData['score'] is int)
-                          ? selectedData['score'] as int
-                          : int.tryParse(
-                                  selectedData['score']?.toString() ?? '0',
-                                ) ??
-                                0;
-
-                      final isMyTurn =
-                          selectedPlayerDoc.id == currentTurnPlayerId;
-                      final currentTurnPlayerName = _getPlayerName(
-                        players,
-                        currentTurnPlayerId,
-                      );
-
-                      return _buildActiveGame(
-                        context: context,
-                        players: players,
-                        selectedPlayerId: selectedPlayerDoc.id,
-                        selectedPlayerName: selectedName,
-                        selectedRole: selectedRole,
-                        selectedPoints: selectedPoints,
-                        selectedRoundScore: selectedRoundScore,
-                        selectedScore: selectedScore,
-                        isMyTurn: isMyTurn,
-                        currentTurnPlayerId: currentTurnPlayerId,
-                        currentTurnPlayerName: currentTurnPlayerName,
-                        currentRole: currentRole,
-                        currentTargetRole: currentTargetRole,
-                        completedRoles: completedRoles,
-                        lastAction: lastAction,
-                        lastActionMessage: lastActionMessage,
-                        currentRound: currentRound,
-                        roundsTotal: roundsTotal,
-                      );
-                    },
-                  ),
-                ],
-              ),
+            return _buildActiveTurnScreen(
+              roomData: roomData,
+              playerDocs: playerDocs,
+              activePlayerId: activePlayerId,
+              debugChip: debugChip,
             );
           },
         );
@@ -445,510 +479,459 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  Widget _buildActiveGame({
-    required BuildContext context,
-    required List<QueryDocumentSnapshot> players,
-    required String selectedPlayerId,
-    required String selectedPlayerName,
-    required String selectedRole,
-    required int selectedPoints,
-    required int selectedRoundScore,
-    required int selectedScore,
-    required bool isMyTurn,
-    required String currentTurnPlayerId,
-    required String currentTurnPlayerName,
-    required String currentRole,
-    required String currentTargetRole,
-    required List<String> completedRoles,
-    required Map<String, dynamic>? lastAction,
-    required String? lastActionMessage,
-    required int currentRound,
-    required int roundsTotal,
+  Widget _buildActiveTurnScreen({
+    required Map<String, dynamic> roomData,
+    required List<QueryDocumentSnapshot<Map<String, dynamic>>> playerDocs,
+    required String activePlayerId,
+    required Widget? debugChip,
   }) {
-    return Column(
+    final String currentTurnPlayerId =
+        (roomData['currentTurnPlayerId'] as String?) ?? '';
+    final String currentRole = (roomData['currentRole'] as String?) ?? 'Raja';
+    final String currentTargetRole =
+        (roomData['currentTargetRole'] as String?) ?? 'Rani';
+    final List<String> completedRoles = List<String>.from(
+      (roomData['completedRoles'] as List<dynamic>?)?.map(
+            (e) => e.toString(),
+          ) ??
+          const [],
+    );
+
+    final bool isMyTurn = currentTurnPlayerId == activePlayerId;
+    final myDoc = _findPlayerDoc(playerDocs, activePlayerId);
+    final myData = myDoc?.data() ?? const <String, dynamic>{};
+    final String myName = (myData['name'] as String?) ?? 'Player';
+    final String myRole = (myData['role'] as String?) ?? '';
+
+    final turnDoc = _findPlayerDoc(playerDocs, currentTurnPlayerId);
+    final String turnPlayerName =
+        (turnDoc?.data()['name'] as String?) ?? 'Player';
+
+    final seats =
+        assignPlayersToTableSeats<QueryDocumentSnapshot<Map<String, dynamic>>>(
+          players: playerDocs,
+          getId: (doc) => doc.id,
+          currentPlayerId: activePlayerId,
+        );
+
+    final seatWidgets = <TableSeatSlot, Widget>{};
+    for (final slot in kClockwiseTableSeats) {
+      final doc = seats[slot];
+      if (doc == null) {
+        seatWidgets[slot] = const TableSeatCard(name: 'EMPTY', isEmpty: true);
+        continue;
+      }
+
+      final data = doc.data();
+      final String name = (data['name'] as String?) ?? 'Player';
+      final String role = (data['role'] as String?) ?? '';
+      final bool isSelf = doc.id == activePlayerId;
+      final bool isTurnHolder = doc.id == currentTurnPlayerId;
+      final bool completed = _isRoleCompleted(completedRoles, role);
+
+      if (isSelf) {
+        seatWidgets[slot] = TableSeatCard(
+          name: name,
+          badgeText: isMyTurn ? 'YOUR TURN' : 'YOU',
+          badgeColor: isMyTurn ? AppColors.warningRed : AppColors.inkNavy,
+          subtitle: isMyTurn ? 'Tap GUESS card' : 'Bottom seat',
+          hatch: NotebookHatchStyle.blue,
+        );
+      } else if (completed) {
+        seatWidgets[slot] = TableSeatCard(
+          name: name,
+          badgeText: 'COMPLETED ✓',
+          badgeColor: AppColors.penGreen,
+          subtitle: role.isNotEmpty ? role : 'Done',
+          backgroundColor: AppColors.cardWhite,
+        );
+      } else if (isMyTurn) {
+        seatWidgets[slot] = TableSeatCard(
+          name: name,
+          badgeText: 'GUESS',
+          badgeColor: AppColors.warningRed,
+          subtitle: 'Find $currentTargetRole',
+          hatch: NotebookHatchStyle.green,
+          onTap: _isGuessing
+              ? null
+              : () => _handleGuess(doc.id, activePlayerId),
+        );
+      } else if (isTurnHolder) {
+        seatWidgets[slot] = TableSeatCard(
+          name: name,
+          badgeText: 'TURN',
+          badgeColor: AppColors.warningRed,
+          subtitle: 'Finding $currentTargetRole',
+          hatch: NotebookHatchStyle.yellow,
+        );
+      } else {
+        seatWidgets[slot] = TableSeatCard(
+          name: name,
+          badgeText: 'IN PLAY',
+          badgeColor: AppColors.captionGrey,
+          subtitle: 'Waiting',
+          backgroundColor: AppColors.cardWhite,
+        );
+      }
+    }
+
+    return NotebookStage(
+      floatingDebugChip: debugChip,
       children: [
-        // DEV TEST MODE PLAYER SWITCHER TOOLBAR
-        if (_isDevTestMode) ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFFDF5),
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: AppColors.redInk, width: 1.2),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'DEV TEST MODE — SWITCH ACTIVE PLAYER VIEW',
-                  style: GoogleFonts.kalam(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.0,
-                    color: AppColors.redInk,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedPlayerId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    filled: false,
-                  ),
-                  items: players.map((p) {
-                    final data = p.data() as Map<String, dynamic>;
-                    final pName = data['name']?.toString() ?? 'Player';
-                    final pRole = data['role']?.toString() ?? 'No role';
-                    final bool isTurn = p.id == currentTurnPlayerId;
-
-                    return DropdownMenuItem<String>(
-                      value: p.id,
-                      child: Text(
-                        '$pName ($pRole)${isTurn ? ' — TURN' : ''}',
-                        style: GoogleFonts.patrickHand(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: isTurn
-                              ? AppColors.redInk
-                              : AppColors.ballpointBlue,
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() {
-                        _selectedPlayerId = val;
-                      });
-                    }
-                  },
-                ),
-              ],
-            ),
-          ),
-        ],
-
-        // 1. Interactive Folded Paper Chit Placed Toward Top Area
-        GestureDetector(
-          onTap: () {
-            if (selectedRole.isNotEmpty) {
-              _revealRoleDialog(
-                playerName: selectedPlayerName,
-                role: selectedRole,
-                points: selectedPoints,
-              );
-            }
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Column(
-              children: [
-                TornPaperChit(
-                  label: 'MY CHIT',
-                  role: selectedRole,
-                  points: selectedPoints,
-                  isFolded: true,
-                  isSelected: true,
-                  width: 130,
-                  height: 155,
-                  onTap: () {
-                    if (selectedRole.isNotEmpty) {
-                      _revealRoleDialog(
-                        playerName: selectedPlayerName,
-                        role: selectedRole,
-                        points: selectedPoints,
-                      );
-                    }
-                  },
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      Icons.touch_app,
-                      size: 16,
-                      color: AppColors.ballpointBlue,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      'Tap paper chit to unfold & view secret role!',
-                      style: GoogleFonts.caveat(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.ballpointBlue,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-
-        const SizedBox(height: 14),
-
-        // 2. TURN SECTION BELOW THE CHIT
-        Column(
-          children: [
-            Text(
-              isMyTurn
-                  ? 'ITS YOUR TURN!'
-                  : '$currentTurnPlayerName\'s Turn to find $currentTargetRole!',
-              textAlign: TextAlign.center,
-              style: GoogleFonts.kalam(
-                fontSize: 24,
-                fontWeight: FontWeight.w900,
-                color: isMyTurn ? AppColors.redInk : AppColors.ballpointBlue,
-                letterSpacing: 1.2,
+        TopBar(onBack: _handleBackToLobby),
+        TableLayout(
+          tableHatch: NotebookHatchStyle.yellow,
+          tableChild: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _RoleChainBar(
+                currentRole: currentRole,
+                completedRoles: completedRoles,
               ),
-            ),
-            const SizedBox(height: 2),
-            HandDrawnUnderline(
-              width: isMyTurn ? 170 : 220,
-              isDouble: isMyTurn,
-              color: isMyTurn ? AppColors.redInk : AppColors.ballpointBlue,
-            ),
-            if (!isMyTurn) ...[
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.pencilYellowFill.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: AppColors.ballpointBlue,
-                    width: 1.4,
+              if (isMyTurn) ...[
+                Transform.rotate(
+                  angle: -0.6 * math.pi / 180.0,
+                  child: Text(
+                    "IT'S YOUR TURN!",
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.kalam(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.inkNavy,
+                      height: 1.0,
+                    ),
                   ),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.hourglass_top_rounded,
-                      color: AppColors.redInk,
-                      size: 18,
+                Text(
+                  'Tap a player card marked GUESS to find $currentTargetRole!',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.caveat(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.warningRed,
+                    height: 1.0,
+                  ),
+                ),
+              ] else ...[
+                Text(
+                  "$turnPlayerName's turn to find $currentTargetRole!",
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.kalam(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.inkNavy,
+                    height: 1.05,
+                  ),
+                ),
+                Text(
+                  "WAIT FOR OTHER PLAYERS' GUESS...",
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.caveat(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.captionGrey,
+                    height: 1.0,
+                  ),
+                ),
+              ],
+              NotebookCard(
+                width: 262,
+                height: 44,
+                backgroundColor: AppColors.cardWhite,
+                rotationDegrees: 1.5,
+                shadowOffset: const Offset(2, 3),
+                onTap: () => _openMySecretChit(myName, myRole),
+                child: Center(
+                  child: Text(
+                    'YOUR SECRET CHIT – TAP TO UNFOLD',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.kalam(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.inkNavy,
                     ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        'WAIT FOR OTHER PLAYERS\' GUESS...',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.kalam(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.redInk,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ],
-          ],
-        ),
-
-        const SizedBox(height: 20),
-
-        // 3. GUESSING PLAYERS LIST IN 2-COLUMN GRID (p1 p2 / p3 p4 / p5 p6)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            'SELECT PLAYER TO GUESS:',
-            style: GoogleFonts.kalam(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: AppColors.ballpointBlue,
-              letterSpacing: 1.0,
-            ),
           ),
+          seatWidgets: seatWidgets,
         ),
+      ],
+    );
+  }
 
-        const SizedBox(height: 12),
+  Widget _buildScoreBoardScreen({
+    required Map<String, dynamic> roomData,
+    required List<QueryDocumentSnapshot<Map<String, dynamic>>> playerDocs,
+    required String activePlayerId,
+    required bool isFinalScore,
+    required Widget? debugChip,
+  }) {
+    final int currentRound =
+        ((roomData['currentRound'] ?? roomData['round']) as num?)?.toInt() ?? 1;
+    final int roundsTotal = (roomData['roundsTotal'] as num?)?.toInt() ?? 3;
+    final String? hostId = roomData['hostId'] as String?;
+    final String? authUid = _authUserId;
+    final bool isHost =
+        hostId != null &&
+        ((authUid != null && hostId == authUid) ||
+            (kDebugMode && _isDevTestMode && hostId == activePlayerId));
 
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.75,
-          ),
-          itemCount: players.length,
-          itemBuilder: (context, index) {
-            final playerDoc = players[index];
-            final pData = playerDoc.data() as Map<String, dynamic>;
-            final pId = playerDoc.id;
-            final pName = pData['name']?.toString() ?? 'Player';
-            final pRole = pData['role']?.toString() ?? '';
-            final isSelf = pId == selectedPlayerId;
+    final playerScores = _buildPlayerScoreData(roomData, playerDocs);
+    final activeDoc = _findPlayerDoc(playerDocs, activePlayerId);
+    final String activeName =
+        (activeDoc?.data()['name'] as String?) ??
+        PlayerSessionStore.effectiveName;
 
-            final bool isCompleted =
-                pRole.isNotEmpty &&
-                completedRoles
-                    .map((r) => r.toLowerCase())
-                    .contains(pRole.toLowerCase());
-
-            final canGuess =
-                isMyTurn && !isSelf && !isCompleted && !_isProcessingGuess;
-
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              decoration: BoxDecoration(
-                color: isSelf
-                    ? AppColors.pencilBlueFill.withValues(alpha: 0.35)
-                    : isCompleted
-                    ? AppColors.pencilGreenFill.withValues(alpha: 0.25)
-                    : const Color(0xFFFFFDF8),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: isSelf
-                      ? AppColors.ballpointBlue
-                      : isCompleted
-                      ? AppColors.penGreen
-                      : AppColors.blueRuling,
-                  width: 1.4,
+    return NotebookStage(
+      floatingDebugChip: debugChip,
+      children: [
+        TopBar(onBack: _handleBackToLobby),
+        Positioned(
+          left: 222,
+          top: 10,
+          width: 400,
+          height: 62,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                isFinalScore ? '★ GOOD GAME!' : 'ROUND $currentRound COMPLETE',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.kalam(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.inkNavy,
+                  height: 1.0,
                 ),
               ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        isCompleted ? '✓ ' : '○ ',
-                        style: GoogleFonts.kalam(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          color: isCompleted
-                              ? AppColors.penGreen
-                              : AppColors.ballpointBlue,
-                        ),
-                      ),
-                      Flexible(
-                        child: Text(
-                          pName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.patrickHand(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: isCompleted
-                                ? AppColors.penGreen
-                                : AppColors.ballpointBlue,
-                          ),
-                        ),
-                      ),
-                      if (isSelf) ...[
-                        const SizedBox(width: 4),
-                        Text(
-                          '(YOU)',
-                          style: GoogleFonts.kalam(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.redInk,
-                          ),
-                        ),
-                      ],
-                    ],
+              Text(
+                isFinalScore
+                    ? 'Here is the final score card:'
+                    : 'Round $currentRound of $roundsTotal standings:',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.caveat(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.captionGrey,
+                  height: 1.05,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Positioned(
+          left: 130,
+          top: 76,
+          width: 600,
+          height: 248,
+          child: NotebookScoreTable(
+            playerScores: playerScores,
+            isFinalScore: isFinalScore,
+          ),
+        ),
+        if (isFinalScore) ...[
+          Positioned(
+            left: 258,
+            top: 336,
+            width: 150,
+            height: 44,
+            child: NotebookCard(
+              width: 150,
+              height: 44,
+              hatch: NotebookHatchStyle.green,
+              enabled: !_isCreatingPlayAgain,
+              onTap: () => _handlePlayAgain(activeName),
+              child: Center(
+                child: Text(
+                  _isCreatingPlayAgain ? 'CREATING...' : 'PLAY AGAIN',
+                  style: GoogleFonts.kalam(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.inkNavy,
                   ),
-                  const SizedBox(height: 4),
-                  if (isCompleted)
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 436,
+            top: 336,
+            width: 150,
+            height: 44,
+            child: NotebookCard(
+              width: 150,
+              height: 44,
+              hatch: NotebookHatchStyle.blue,
+              onTap: _handleBackToLobby,
+              child: Center(
+                child: Text(
+                  'BACK TO LOBBY',
+                  style: GoogleFonts.kalam(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.inkNavy,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ] else ...[
+          if (isHost)
+            Positioned(
+              left: 302,
+              top: 336,
+              width: 240,
+              height: 44,
+              child: NotebookCard(
+                width: 240,
+                height: 44,
+                hatch: NotebookHatchStyle.green,
+                enabled: !_isStartingNextRound,
+                onTap: _handleStartNextRound,
+                child: Center(
+                  child: Text(
+                    _isStartingNextRound
+                        ? 'STARTING...'
+                        : 'START ROUND ${currentRound + 1}',
+                    style: GoogleFonts.kalam(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.inkNavy,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            Positioned(
+              left: 130,
+              top: 340,
+              width: 600,
+              child: Text(
+                'Waiting for host to start Round ${currentRound + 1}...',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.caveat(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.inkNavy,
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Horizontal 6-step role chain bar (`24px` circles + red completed rings + 8-9px Kalam labels).
+class _RoleChainBar extends StatelessWidget {
+  final String currentRole;
+  final List<String> completedRoles;
+
+  const _RoleChainBar({
+    required this.currentRole,
+    required this.completedRoles,
+  });
+
+  static const _shortMarks = {
+    GameRole.raja: 'Rj',
+    GameRole.rani: 'Rn',
+    GameRole.manthiri: 'M',
+    GameRole.sippai: 'S',
+    GameRole.police: 'P',
+    GameRole.thirudan: 'T',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final completedLower = {for (final r in completedRoles) r.toLowerCase()};
+    final currentLower = currentRole.toLowerCase();
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        for (int i = 0; i < GameRole.values.length; i++) ...[
+          if (i > 0)
+            Container(
+              width: 8,
+              height: 2,
+              margin: const EdgeInsets.only(bottom: 11),
+              color: AppColors.inkNavy.withValues(alpha: 0.45),
+            ),
+          Builder(
+            builder: (context) {
+              final role = GameRole.values[i];
+              final lower = role.displayName.toLowerCase();
+              final bool isDone = completedLower.contains(lower);
+              final bool isCurrent = currentLower == lower;
+
+              return SizedBox(
+                width: 48,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
+                      width: 24,
+                      height: 24,
                       decoration: BoxDecoration(
-                        color: AppColors.pencilGreenFill.withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(4),
+                        shape: BoxShape.circle,
+                        color: isDone
+                            ? AppColors.hatchGreenLight
+                            : (isCurrent
+                                  ? AppColors.hatchBlueDark
+                                  : AppColors.cardWhite),
                         border: Border.all(
-                          color: AppColors.penGreen,
-                          width: 1.0,
+                          color: isDone
+                              ? AppColors.marginCrimson
+                              : AppColors.inkNavy,
+                          width: isDone ? 2.4 : (isCurrent ? 2.4 : 1.6),
                         ),
                       ),
+                      alignment: Alignment.center,
                       child: Text(
-                        'COMPLETED ($pRole)',
+                        _shortMarks[role] ?? role.displayName[0],
                         style: GoogleFonts.kalam(
-                          fontSize: 11,
+                          fontSize: 10,
                           fontWeight: FontWeight.w900,
-                          color: AppColors.penGreen,
-                          letterSpacing: 0.5,
+                          color: isDone
+                              ? AppColors.marginCrimson
+                              : AppColors.inkNavy,
+                          height: 1.0,
                         ),
-                      ),
-                    )
-                  else if (canGuess)
-                    HandDrawnButton(
-                      label: 'GUESS',
-                      pencilFillColor: AppColors.pencilGreenFill,
-                      onPressed: () => _handleGuess(
-                        selectedPlayerId,
-                        selectedPlayerName,
-                        pId,
-                        pName,
-                        currentRole,
-                        currentTargetRole,
                       ),
                     ),
-                ],
-              ),
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  Future<void> _handleGuess(
-    String guesserId,
-    String guesserName,
-    String targetId,
-    String targetName,
-    String currentRole,
-    String currentTargetRole,
-  ) async {
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() {
-      _isProcessingGuess = true;
-    });
-
-    try {
-      final result = await _roomService.makeGuess(
-        roomId: widget.roomId,
-        guessingPlayerId: guesserId,
-        targetPlayerId: targetId,
-      );
-
-      final bool isCorrect = result['isCorrect'] == true;
-      final String message = result['message']?.toString() ?? '';
-
-      if (mounted) {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (dialogContext) {
-            return GuessResultDialog(
-              isCorrect: isCorrect,
-              guesserName: guesserName,
-              targetName: targetName,
-              targetRole: currentTargetRole,
-              message: message,
-              onClose: () => Navigator.pop(dialogContext),
-            );
-          },
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text('Failed to submit guess: $e'),
-            backgroundColor: AppColors.terracotta,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isProcessingGuess = false;
-        });
-      }
-    }
-  }
-
-  String _getPlayerName(List<QueryDocumentSnapshot> players, String id) {
-    for (final p in players) {
-      if (p.id == id) {
-        final data = p.data() as Map<String, dynamic>;
-        return data['name']?.toString() ?? 'Player';
-      }
-    }
-    return 'Player';
-  }
-
-  Widget _buildRoundResultScreen(
-    BuildContext context,
-    List<QueryDocumentSnapshot> players,
-    Map<String, dynamic> roomData,
-    int currentRound,
-    int roundsTotal,
-  ) {
-    final currentUser = FirebaseAuth.instance.currentUser;
-    final isHost = roomData['hostId'] == currentUser?.uid;
-    final playerScores = _buildPlayerScoreData(players, roomData);
-
-    return Column(
-      children: [
-        NotebookResultCard(
-          title: 'ROUND $currentRound COMPLETE',
-          subtitle: 'Scores written in notebook sheet:',
-          icon: Icons.assignment_turned_in,
-        ),
-        const SizedBox(height: 20),
-        NotebookScoreTable(playerScores: playerScores, isFinalScore: false),
-        const SizedBox(height: 24),
-        if (isHost)
-          HandDrawnButton(
-            label: 'START ROUND ${currentRound + 1}',
-            pencilFillColor: AppColors.pencilGreenFill,
-            onPressed: () async {
-              try {
-                await _roomService.startNextRound(roomId: widget.roomId);
-              } catch (e) {
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Failed to start next round: $e')),
-                );
-              }
+                    const SizedBox(height: 1),
+                    Text(
+                      role.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.kalam(
+                        fontSize: 8.5,
+                        fontWeight: isCurrent || isDone
+                            ? FontWeight.w800
+                            : FontWeight.w600,
+                        color: isDone
+                            ? AppColors.marginCrimson
+                            : AppColors.inkNavy,
+                        height: 1.0,
+                      ),
+                    ),
+                  ],
+                ),
+              );
             },
           ),
-      ],
-    );
-  }
-
-  Widget _buildFinalScoreboardScreen(
-    BuildContext context,
-    List<QueryDocumentSnapshot> playersSnapshotDocs,
-    Map<String, dynamic> roomData,
-    int roundsTotal,
-  ) {
-    final playerScores = _buildPlayerScoreData(playersSnapshotDocs, roomData);
-
-    return Column(
-      children: [
-        const NotebookResultCard(
-          title: '★ GOOD GAME!',
-          subtitle: 'Here is the final score card:',
-          icon: Icons.star,
-        ),
-
-        const SizedBox(height: 20),
-
-        NotebookScoreTable(playerScores: playerScores, isFinalScore: true),
-
-        const SizedBox(height: 28),
-
-        HandDrawnButton(
-          label: 'BACK TO LOBBY',
-          pencilFillColor: AppColors.pencilBlueFill,
-          onPressed: () {
-            Navigator.popUntil(context, (route) => route.isFirst);
-          },
-        ),
-        const SizedBox(height: 20),
+        ],
       ],
     );
   }
