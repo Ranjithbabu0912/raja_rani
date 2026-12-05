@@ -1,548 +1,458 @@
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../models/game_role.dart';
 import '../services/room_service.dart';
 import '../utils/app_theme.dart';
 import '../widgets/handdrawn_components.dart';
-import '../widgets/torn_paper_chit.dart';
 
+/// Screen 6 — Pick a Chit on the `844 x 390` notebook stage (`TableLayout` + blue table).
 class CardSelectionWidget extends StatefulWidget {
   final String roomId;
   final Map<String, dynamic> roomData;
-  final List<QueryDocumentSnapshot> players;
-  final String activePlayerId;
-  final ValueChanged<String>? onPlayerSwitched;
-  final bool isDevTestMode;
+  final List<QueryDocumentSnapshot<Map<String, dynamic>>> playerDocs;
+  final String? currentUserId;
+  final Widget? floatingDebugChip;
+  final RoomService? roomService;
 
   const CardSelectionWidget({
     super.key,
     required this.roomId,
     required this.roomData,
-    required this.players,
-    required this.activePlayerId,
-    this.onPlayerSwitched,
-    this.isDevTestMode = false,
+    required this.playerDocs,
+    required this.currentUserId,
+    this.floatingDebugChip,
+    this.roomService,
   });
 
   @override
   State<CardSelectionWidget> createState() => _CardSelectionWidgetState();
 }
 
-class _CardSelectionWidgetState extends State<CardSelectionWidget>
-    with SingleTickerProviderStateMixin {
-  final RoomService _roomService = RoomService();
-  bool _isSelecting = false;
+class _CardSelectionWidgetState extends State<CardSelectionWidget> {
+  RoomService? _lazyRoomService;
+  int? _selectingIndex;
+  String? _revealedForPlayerAndRound;
 
-  // Animation controller for physical paper shuffle animation
-  late AnimationController _shuffleController;
+  RoomService get _roomService =>
+      widget.roomService ?? (_lazyRoomService ??= RoomService());
 
-  // Pre-calculated physical rotation angles for the 6 paper chits
-  final List<double> _paperAngles = [-0.08, 0.05, -0.03, 0.07, -0.05, 0.04];
-
-  @override
-  void initState() {
-    super.initState();
-    _shuffleController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    );
-
-    _shuffleController.forward();
+  Map<String, dynamic> get _cardSelections {
+    final raw = widget.roomData['cardSelections'];
+    if (raw is Map) {
+      return Map<String, dynamic>.from(raw);
+    }
+    return const {};
   }
 
-  @override
-  void dispose() {
-    _shuffleController.dispose();
-    super.dispose();
+  String _roundKey() {
+    final round = (widget.roomData['roundCurrent'] as num?)?.toInt() ?? 1;
+    return '${widget.currentUserId ?? ''}:$round';
   }
 
-  void _showSecretRoleDialog({
-    required String playerName,
-    required String role,
-    required int points,
-  }) {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        return _SecretRoleRevealDialog(
-          playerName: playerName,
-          role: role,
-          points: points,
-        );
-      },
-    );
+  QueryDocumentSnapshot<Map<String, dynamic>>? _findPlayerDoc(String? uid) {
+    if (uid == null) return null;
+    for (final doc in widget.playerDocs) {
+      if (doc.id == uid) return doc;
+    }
+    return null;
   }
 
-  Future<void> _handlePaperTap(
-    int cardIndex,
-    String activePlayerId,
-    String activePlayerName,
-  ) async {
-    final Map<String, dynamic> cardSelections =
-        (widget.roomData['cardSelections'] is Map<String, dynamic>)
-        ? widget.roomData['cardSelections'] as Map<String, dynamic>
-        : {};
+  bool _playerHasPicked(
+    String playerId,
+    Map<String, dynamic> data,
+    Map<String, dynamic> selections,
+  ) {
+    if (data['hasSelectedCard'] == true) return true;
+    final String? role = data['role'] as String?;
+    if (role != null && role.isNotEmpty) return true;
+    for (final val in selections.values) {
+      if (val == playerId) return true;
+    }
+    return false;
+  }
 
-    final String cardKey = '$cardIndex';
-    final selection = cardSelections[cardKey];
-
-    // Case 1: Paper already taken
-    if (selection != null) {
-      final selectedBy = selection['playerId']?.toString() ?? '';
-      final selectedByName =
-          selection['playerName']?.toString() ?? 'Another player';
-
-      if (selectedBy == activePlayerId) {
-        _revealPlayerRole(activePlayerId, activePlayerName);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('This paper chit was taken by $selectedByName.'),
-            backgroundColor: AppColors.terracotta,
-          ),
-        );
+  GameRole? _parseRole(String? roleStr) {
+    if (roleStr == null || roleStr.isEmpty) return null;
+    final lower = roleStr.toLowerCase();
+    for (final r in GameRole.values) {
+      if (r.name.toLowerCase() == lower ||
+          r.displayName.toLowerCase() == lower) {
+        return r;
       }
+    }
+    return null;
+  }
+
+  @override
+  void didUpdateWidget(covariant CardSelectionWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldRound = oldWidget.roomData['roundCurrent'];
+    final newRound = widget.roomData['roundCurrent'];
+    if (oldRound != newRound ||
+        oldWidget.currentUserId != widget.currentUserId) {
+      _revealedForPlayerAndRound = null;
+      _selectingIndex = null;
+    }
+  }
+
+  Future<void> _onChitTap(int cardIndex) async {
+    final String? playerId = widget.currentUserId;
+    if (playerId == null || _selectingIndex != null) return;
+
+    final selections = _cardSelections;
+    if (selections['$cardIndex'] != null) {
+      showNotebookSnackBar(context, 'This paper chit is already taken!');
       return;
     }
 
-    // Case 2: Active player has already picked another paper
-    bool hasSelectedAnotherCard = false;
-    int previousCardIndex = -1;
-    cardSelections.forEach((key, value) {
-      if (value is Map<String, dynamic> &&
-          value['playerId'] == activePlayerId) {
-        hasSelectedAnotherCard = true;
-        previousCardIndex = int.tryParse(key) ?? -1;
-      }
-    });
-
-    if (hasSelectedAnotherCard) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'You already took Paper #$previousCardIndex. Everyone gets one paper!',
-          ),
-          backgroundColor: AppColors.terracotta,
-        ),
-      );
+    final myDoc = _findPlayerDoc(playerId);
+    final myData = myDoc?.data() ?? const <String, dynamic>{};
+    if (_playerHasPicked(playerId, myData, selections)) {
+      _openSecretRoleModal(playerId);
       return;
     }
 
-    // Case 3: Pick Paper Chit
-    setState(() {
-      _isSelecting = true;
-    });
-
+    setState(() => _selectingIndex = cardIndex);
     try {
       await _roomService.selectRoleCard(
         roomId: widget.roomId,
-        playerId: activePlayerId,
+        playerId: playerId,
         cardIndex: cardIndex,
       );
-
-      if (mounted) {
-        _revealPlayerRole(activePlayerId, activePlayerName);
-      }
+      if (!mounted) return;
+      await _openSecretRoleModalAfterPick(playerId);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-            backgroundColor: AppColors.terracotta,
-          ),
-        );
-      }
+      if (!mounted) return;
+      showNotebookSnackBar(
+        context,
+        e.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+      );
     } finally {
-      if (mounted) {
-        setState(() {
-          _isSelecting = false;
-        });
-      }
+      if (mounted) setState(() => _selectingIndex = null);
     }
   }
 
-  void _revealPlayerRole(String playerId, String playerName) {
-    QueryDocumentSnapshot? playerDoc;
-    for (final p in widget.players) {
-      if (p.id == playerId) {
-        playerDoc = p;
-        break;
-      }
+  Future<void> _openSecretRoleModalAfterPick(String playerId) async {
+    String? roleStr;
+    String playerName = 'Player';
+
+    final doc = _findPlayerDoc(playerId);
+    if (doc != null) {
+      final data = doc.data();
+      playerName = (data['name'] as String?) ?? 'Player';
+      roleStr = data['role'] as String?;
     }
-    if (playerDoc == null && widget.players.isNotEmpty) {
-      playerDoc = widget.players.first;
+
+    if (roleStr == null || roleStr.isEmpty) {
+      try {
+        final fetched = await FirebaseFirestore.instance
+            .collection('rooms')
+            .doc(widget.roomId)
+            .collection('players')
+            .doc(playerId)
+            .get();
+        final data = fetched.data();
+        if (data != null) {
+          playerName = (data['name'] as String?) ?? playerName;
+          roleStr = data['role'] as String?;
+        }
+      } catch (_) {}
     }
-    if (playerDoc == null) return;
 
-    final playerData = playerDoc.data() as Map<String, dynamic>;
-    final role = playerData['role']?.toString() ?? '';
-    final points = (playerData['rolePoints'] is int)
-        ? playerData['rolePoints'] as int
-        : int.tryParse(playerData['rolePoints']?.toString() ?? '0') ?? 0;
+    if (!mounted || roleStr == null || roleStr.isEmpty) return;
+    _showRoleDialogOnce(playerName: playerName, roleStr: roleStr);
+  }
 
-    if (role.isEmpty) return;
+  void _openSecretRoleModal(String playerId) {
+    final doc = _findPlayerDoc(playerId);
+    if (doc == null) return;
+    final data = doc.data();
+    final String? roleStr = data['role'] as String?;
+    final String playerName = (data['name'] as String?) ?? 'Player';
+    if (roleStr == null || roleStr.isEmpty) return;
+    _showRoleDialog(playerName: playerName, roleStr: roleStr);
+  }
 
-    _showSecretRoleDialog(playerName: playerName, role: role, points: points);
+  void _showRoleDialogOnce({
+    required String playerName,
+    required String roleStr,
+  }) {
+    final key = _roundKey();
+    if (_revealedForPlayerAndRound == key) return;
+    _revealedForPlayerAndRound = key;
+    _showRoleDialog(playerName: playerName, roleStr: roleStr);
+  }
+
+  void _showRoleDialog({required String playerName, required String roleStr}) {
+    final parsed = _parseRole(roleStr);
+    final int points = parsed?.points ?? 0;
+    final String displayRole = (parsed?.displayName ?? roleStr).toUpperCase();
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: AppColors.modalBarrier,
+      builder: (_) => SecretRoleRevealDialog(
+        playerName: playerName,
+        role: displayRole,
+        points: points,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final int currentRound = (widget.roomData['currentRound'] is int)
-        ? widget.roomData['currentRound'] as int
-        : int.tryParse(widget.roomData['currentRound']?.toString() ?? '1') ?? 1;
+    final selections = _cardSelections;
+    final myUid = widget.currentUserId;
+    final seats =
+        assignPlayersToTableSeats<QueryDocumentSnapshot<Map<String, dynamic>>>(
+          players: widget.playerDocs,
+          getId: (d) => d.id,
+          currentPlayerId: myUid,
+        );
 
-    final int roundsTotal = (widget.roomData['roundsTotal'] is int)
-        ? widget.roomData['roundsTotal'] as int
-        : int.tryParse(widget.roomData['roundsTotal']?.toString() ?? '3') ?? 3;
+    final seatWidgets = <TableSeatSlot, Widget>{};
+    for (final slot in kClockwiseTableSeats) {
+      final doc = seats[slot];
+      if (doc == null) {
+        seatWidgets[slot] = const TableSeatCard(name: 'EMPTY', isEmpty: true);
+      } else {
+        final data = doc.data();
+        final String name = (data['name'] as String?) ?? 'Player';
+        final bool picked = _playerHasPicked(doc.id, data, selections);
+        final bool isMe = myUid != null && doc.id == myUid;
 
-    final Map<String, dynamic> cardSelections =
-        (widget.roomData['cardSelections'] is Map<String, dynamic>)
-        ? widget.roomData['cardSelections'] as Map<String, dynamic>
-        : {};
-
-    final int selectedCount = cardSelections.length;
-
-    QueryDocumentSnapshot? activePlayerDoc;
-    for (final p in widget.players) {
-      if (p.id == widget.activePlayerId) {
-        activePlayerDoc = p;
-        break;
+        seatWidgets[slot] = TableSeatCard(
+          name: name,
+          badgeText: picked ? 'PICKED ✓' : (isMe ? 'PICK CHIT' : 'READY'),
+          badgeColor: picked ? AppColors.penGreen : AppColors.inkNavy,
+          subtitle: picked ? 'picked' : 'player ready',
+          hatch: picked
+              ? NotebookHatchStyle.green
+              : (isMe ? NotebookHatchStyle.blue : NotebookHatchStyle.none),
+          onTap: (isMe && picked) ? () => _openSecretRoleModal(doc.id) : null,
+        );
       }
     }
-    if (activePlayerDoc == null && widget.players.isNotEmpty) {
-      activePlayerDoc = widget.players.first;
-    }
 
-    final activePlayerData =
-        activePlayerDoc?.data() as Map<String, dynamic>? ?? {};
-    final activePlayerName = activePlayerData['name']?.toString() ?? 'Player';
+    const chitPlacements = [
+      (left: 22.0, top: 6.0, angle: -18.0),
+      (left: 132.0, top: 2.0, angle: 11.0),
+      (left: 252.0, top: 8.0, angle: -9.0),
+      (left: 36.0, top: 48.0, angle: 16.0),
+      (left: 148.0, top: 46.0, angle: -20.0),
+      (left: 262.0, top: 44.0, angle: 8.0),
+    ];
 
-    int? activePlayerCardIndex;
-    cardSelections.forEach((key, value) {
-      if (value is Map<String, dynamic> &&
-          value['playerId'] == widget.activePlayerId) {
-        activePlayerCardIndex = int.tryParse(key);
-      }
-    });
-
-    final bool activePlayerHasRole =
-        (activePlayerData['role']?.toString() ?? '').isNotEmpty;
-
-    return NotebookPaperPage(
-      child: Column(
-        children: [
-          // Notebook Header Bar
-          NotebookHeader(
-            currentRound: currentRound,
-            totalRounds: roundsTotal,
-            isDevMode: widget.isDevTestMode,
-          ),
-
-          // DEV TEST MODE PLAYER SWITCHER TOOLBAR
-          if (widget.isDevTestMode && widget.onPlayerSwitched != null) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFFDF5),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: AppColors.redInk, width: 1.2),
+    return NotebookStage(
+      floatingDebugChip: kDebugMode ? widget.floatingDebugChip : null,
+      children: [
+        TopBar(onBack: () => Navigator.of(context).pop()),
+        TableLayout(
+          tableHatch: NotebookHatchStyle.blue,
+          tableChild: Column(
+            children: [
+              Text(
+                'pick a paper chit',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.kalam(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.inkNavy,
+                  height: 1.0,
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'DEV TEST MODE — SWITCH ACTIVE PLAYER',
-                    style: GoogleFonts.kalam(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.0,
-                      color: AppColors.redInk,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  DropdownButtonFormField<String>(
-                    initialValue: widget.activePlayerId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      filled: false,
-                    ),
-                    items: widget.players.map((p) {
-                      final data = p.data() as Map<String, dynamic>;
-                      final pName = data['name']?.toString() ?? 'Player';
-
-                      int? pCard;
-                      cardSelections.forEach((k, v) {
-                        if (v is Map<String, dynamic> && v['playerId'] == p.id) {
-                          pCard = int.tryParse(k);
-                        }
-                      });
-
-                      final String cardStatus = pCard != null ? ' (#$pCard)' : ' (No paper)';
-
-                      return DropdownMenuItem<String>(
-                        value: p.id,
-                        child: Text(
-                          '$pName$cardStatus',
-                          style: GoogleFonts.patrickHand(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.ballpointBlue,
+              const SizedBox(height: 2),
+              Text(
+                '(tap or choose a folded chit below!)',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.caveat(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.captionGrey,
+                  height: 1.0,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Expanded(
+                child: SizedBox(
+                  width: 336,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      for (int i = 0; i < 6; i++)
+                        Positioned(
+                          left: chitPlacements[i].left,
+                          top: chitPlacements[i].top,
+                          width: 48,
+                          height: 44,
+                          child: _FoldedCreamChit(
+                            index: i,
+                            angleDegrees: chitPlacements[i].angle,
+                            takenBy: selections['$i'] as String?,
+                            isMine:
+                                myUid != null && selections['$i'] == myUid,
+                            isLoading: _selectingIndex == i,
+                            onTap: () => _onChitTap(i),
                           ),
                         ),
-                      );
-                    }).toList(),
-                    onChanged: (val) {
-                      if (val != null) {
-                        widget.onPlayerSwitched?.call(val);
-                      }
-                    },
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // Title & Status
-          Text(
-            'PICK A NOTEBOOK PAPER CHIT',
-            style: GoogleFonts.kalam(
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              color: AppColors.ballpointBlue,
-              letterSpacing: 1.2,
-            ),
+            ],
           ),
-          const SizedBox(height: 2),
-          const HandDrawnUnderline(width: 220, isDouble: false),
-          const SizedBox(height: 8),
-
-          Text(
-            '$selectedCount / 6 players picked paper',
-            style: GoogleFonts.caveat(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: selectedCount == 6 ? AppColors.penGreen : AppColors.ballpointBlue,
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // Active Player Status Banner
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: activePlayerCardIndex != null
-                  ? AppColors.pencilGreenFill
-                  : const Color(0xFFFFFDF5),
-              border: Border.all(color: AppColors.ballpointBlue, width: 1.5),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  activePlayerCardIndex != null ? Icons.check_circle : Icons.touch_app,
-                  size: 18,
-                  color: AppColors.ballpointBlue,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  activePlayerCardIndex != null
-                      ? '$activePlayerName: Picked Paper #$activePlayerCardIndex'
-                      : '$activePlayerName: Tap a paper chit below to pick!',
-                  style: GoogleFonts.kalam(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.ballpointBlue,
-                  ),
-                ),
-                if (activePlayerCardIndex != null && activePlayerHasRole) ...[
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: () => _revealPlayerRole(widget.activePlayerId, activePlayerName),
-                    child: Text(
-                      '[View Role]',
-                      style: GoogleFonts.caveat(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.redInk,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 24),
-
-          // 6 Paper Chits Grid (2 columns x 3 rows)
-          AnimatedBuilder(
-            animation: _shuffleController,
-            builder: (context, child) {
-              final double progress = _shuffleController.value;
-
-              return GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  mainAxisSpacing: 20,
-                  crossAxisSpacing: 16,
-                  childAspectRatio: 1.1,
-                ),
-                itemCount: 6,
-                itemBuilder: (context, index) {
-                  final int cardNum = index + 1;
-                  final String cardKey = '$cardNum';
-                  final selection = cardSelections[cardKey];
-
-                  final bool isSelected = selection != null;
-                  final String selectedBy = selection?['playerId']?.toString() ?? '';
-                  final String selectedByName = selection?['playerName']?.toString() ?? '';
-                  final bool isSelectedByActivePlayer = selectedBy == widget.activePlayerId;
-
-                  final double scatterOffsetX = (1.0 - progress) * (math.sin(index * 2.0) * 80);
-                  final double scatterOffsetY = (1.0 - progress) * (math.cos(index * 2.0) * 80);
-
-                  return Transform.translate(
-                    offset: Offset(scatterOffsetX, scatterOffsetY),
-                    child: TornPaperChit(
-                      isFolded: true,
-                      isSelected: isSelectedByActivePlayer,
-                      isTaken: isSelected,
-                      takenByPlayerName: isSelectedByActivePlayer ? 'YOURS' : selectedByName,
-                      angle: _paperAngles[index % _paperAngles.length],
-                      onTap: _isSelecting
-                          ? null
-                          : () => _handlePaperTap(
-                                cardNum,
-                                widget.activePlayerId,
-                                activePlayerName,
-                              ),
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-        ],
-      ),
+          seatWidgets: seatWidgets,
+        ),
+      ],
     );
   }
 }
 
-class _SecretRoleRevealDialog extends StatefulWidget {
-  final String playerName;
-  final String role;
-  final int points;
+class _FoldedCreamChit extends StatelessWidget {
+  final int index;
+  final double angleDegrees;
+  final String? takenBy;
+  final bool isMine;
+  final bool isLoading;
+  final VoidCallback onTap;
 
-  const _SecretRoleRevealDialog({
-    required this.playerName,
-    required this.role,
-    required this.points,
+  const _FoldedCreamChit({
+    required this.index,
+    required this.angleDegrees,
+    required this.takenBy,
+    required this.isMine,
+    required this.isLoading,
+    required this.onTap,
   });
 
   @override
-  State<_SecretRoleRevealDialog> createState() => _SecretRoleRevealDialogState();
-}
-
-class _SecretRoleRevealDialogState extends State<_SecretRoleRevealDialog> {
-  bool _isFolded = true;
-
-  @override
-  void initState() {
-    super.initState();
-    Future.delayed(const Duration(milliseconds: 150), () {
-      if (mounted) {
-        setState(() {
-          _isFolded = false;
-        });
-      }
-    });
-  }
-
-  void _foldAndClose() {
-    setState(() {
-      _isFolded = true;
-    });
-    Future.delayed(const Duration(milliseconds: 500), () {
-      if (mounted) {
-        Navigator.pop(context);
-      }
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: const Color(0xFFF7F4EB),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: AppColors.ballpointBlue, width: 2),
-      ),
-      content: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'UNFOLDING PAPER CHIT...',
-              style: GoogleFonts.kalam(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.5,
-                color: AppColors.ballpointBlue,
+    final bool isTaken = takenBy != null;
+
+    return Semantics(
+      button: true,
+      label: isTaken
+          ? (isMine ? 'Your picked chit ${index + 1}' : 'Taken chit')
+          : 'Folded chit ${index + 1}',
+      child: MouseRegion(
+        cursor: isTaken && !isMine
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Center(
+            child: Opacity(
+              opacity: isTaken && !isMine ? 0.42 : 1.0,
+              child: Transform.rotate(
+                angle: angleDegrees * math.pi / 180.0,
+                child: Container(
+                  width: 46,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: AppColors.chitCream,
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(
+                      color: isMine ? AppColors.penGreen : AppColors.inkNavy,
+                      width: 2.0,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: AppColors.navyShadow15,
+                        blurRadius: 0,
+                        offset: Offset(2, 2),
+                      ),
+                    ],
+                  ),
+                  child: CustomPaint(
+                    painter: _FoldedChitCreasePainter(
+                      isTaken: isTaken,
+                      isMine: isMine,
+                    ),
+                    child: isLoading
+                        ? Center(
+                            child: Text(
+                              '...',
+                              style: GoogleFonts.kalam(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.inkNavy,
+                              ),
+                            ),
+                          )
+                        : (isTaken
+                              ? Center(
+                                  child: Text(
+                                    isMine ? 'YOU ✓' : '✓',
+                                    style: GoogleFonts.kalam(
+                                      fontSize: isMine ? 10 : 14,
+                                      fontWeight: FontWeight.w900,
+                                      color: isMine
+                                          ? AppColors.penGreen
+                                          : AppColors.inkNavy,
+                                    ),
+                                  ),
+                                )
+                              : null),
+                  ),
+                ),
               ),
             ),
-            const SizedBox(height: 16),
-
-            TornPaperChit(
-              label: 'YOUR ROLE',
-              role: widget.role,
-              points: widget.points,
-              isFolded: _isFolded,
-              isSelected: true,
-              width: 140,
-              height: 165,
-              onTap: _foldAndClose,
-            ),
-
-            const SizedBox(height: 20),
-            Text(
-              'KEEP IT SECRET!',
-              style: GoogleFonts.kalam(
-                fontSize: 20,
-                fontWeight: FontWeight.w900,
-                color: AppColors.redInk,
-                letterSpacing: 1.2,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Do not let other players see your screen.',
-              textAlign: TextAlign.center,
-              style: GoogleFonts.caveat(
-                fontSize: 16,
-                color: AppColors.pencilGrey,
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            HandDrawnButton(
-              label: 'GOT IT! KEEP SECRET',
-              pencilFillColor: AppColors.pencilBlueFill,
-              onPressed: _foldAndClose,
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
+}
+
+class _FoldedChitCreasePainter extends CustomPainter {
+  final bool isTaken;
+  final bool isMine;
+
+  const _FoldedChitCreasePainter({
+    required this.isTaken,
+    required this.isMine,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final creasePaint = Paint()
+      ..color = AppColors.chitCrease
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke;
+
+    // Horizontal and vertical paper fold creases
+    canvas.drawLine(
+      Offset(2, size.height * 0.5),
+      Offset(size.width - 2, size.height * 0.5),
+      creasePaint,
+    );
+    canvas.drawLine(
+      Offset(size.width * 0.5, 2),
+      Offset(size.width * 0.5, size.height - 2),
+      creasePaint,
+    );
+
+    // Subtle folded flap triangle corner
+    final flapPaint = Paint()
+      ..color = AppColors.chitCrease.withValues(alpha: 0.45)
+      ..style = PaintingStyle.fill;
+    final flap = Path()
+      ..moveTo(size.width - 10, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width, 10)
+      ..close();
+    canvas.drawPath(flap, flapPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _FoldedChitCreasePainter oldDelegate) =>
+      oldDelegate.isTaken != isTaken || oldDelegate.isMine != isMine;
 }
