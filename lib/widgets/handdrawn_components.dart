@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../utils/app_theme.dart';
+import 'notebook_stage.dart';
 import 'torn_paper_chit.dart';
+
+export 'notebook_stage.dart';
 
 /// Authentic Notebook Paper Canvas with holes, ruled lines, and red margin.
 class NotebookPaperPage extends StatelessWidget {
@@ -1435,122 +1438,135 @@ class GuessResultDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: const Color(0xFFF7F4EB),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(
-          color: isCorrect ? AppColors.penGreen : AppColors.redInk,
-          width: 2.2,
+    final Color accentColor = isCorrect
+        ? AppColors.penGreen
+        : AppColors.warningRed;
+    return Center(
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: SizedBox(
+          width: kNotebookStageWidth,
+          height: kNotebookStageHeight,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 162,
+                  top: 46,
+                  width: 520,
+                  height: 298,
+                  child: NotebookCard(
+                    backgroundColor: AppColors.cardWhite,
+                    borderColor: accentColor,
+                    borderWidth: 2.5,
+                    shadowOffset: const Offset(4, 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 16,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          children: [
+                            Text(
+                              isCorrect
+                                  ? 'YOUR GUESS IS CORRECT!'
+                                  : 'WRONG GUESS!',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.kalam(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w900,
+                                color: accentColor,
+                                letterSpacing: 1.0,
+                              ),
+                            ),
+                            HandDrawnUnderline(
+                              width: 190,
+                              isDouble: true,
+                              color: accentColor,
+                            ),
+                          ],
+                        ),
+                        NotebookCard(
+                          width: double.infinity,
+                          hatch: isCorrect
+                              ? NotebookHatchStyle.green
+                              : NotebookHatchStyle.yellow,
+                          borderColor: accentColor,
+                          borderWidth: 1.8,
+                          shadowOffset: const Offset(2, 2),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                isCorrect
+                                    ? '$targetName IS THE $targetRole!'
+                                    : '$targetName IS NOT THE $targetRole',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.kalam(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.inkNavy,
+                                ),
+                              ),
+                              if (message.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  message,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.caveat(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.captionGrey,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        Text(
+                          'Wait for the next turn or round update!',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.caveat(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.warningRed,
+                          ),
+                        ),
+                        NotebookCard(
+                          width: 220,
+                          height: 46,
+                          hatch: isCorrect
+                              ? NotebookHatchStyle.green
+                              : NotebookHatchStyle.blue,
+                          onTap: onClose,
+                          child: Center(
+                            child: Text(
+                              'OK, CONTINUE',
+                              style: GoogleFonts.kalam(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.inkNavy,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-      ),
-      contentPadding: const EdgeInsets.all(16),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            isCorrect ? Icons.stars_rounded : Icons.cancel_outlined,
-            size: 48,
-            color: isCorrect ? AppColors.penGreen : AppColors.redInk,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            isCorrect ? 'YOUR GUESS IS CORRECT!' : 'WRONG GUESS!',
-            textAlign: TextAlign.center,
-            style: GoogleFonts.kalam(
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              color: isCorrect ? AppColors.penGreen : AppColors.redInk,
-              letterSpacing: 1.2,
-            ),
-          ),
-          const SizedBox(height: 4),
-          HandDrawnUnderline(
-            width: 180,
-            isDouble: true,
-            color: isCorrect ? AppColors.penGreen : AppColors.redInk,
-          ),
-          const SizedBox(height: 16),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: isCorrect
-                  ? AppColors.pencilGreenFill.withValues(alpha: 0.3)
-                  : AppColors.pencilYellowFill.withValues(alpha: 0.3),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: isCorrect ? AppColors.penGreen : AppColors.ballpointBlue,
-                width: 1.2,
-              ),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  isCorrect
-                      ? '✨ $targetName IS THE $targetRole! ✨'
-                      : '❌ $targetName IS NOT THE $targetRole',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.patrickHand(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.ballpointBlue,
-                  ),
-                ),
-                if (message.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    message,
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.caveat(
-                      fontSize: 17,
-                      color: AppColors.pencilGrey,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.6),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: AppColors.blueRuling, width: 1),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.hourglass_empty,
-                  size: 16,
-                  color: AppColors.redInk,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    'Please wait for other players to make their guess!',
-                    style: GoogleFonts.kalam(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.redInk,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-          HandDrawnButton(
-            label: 'OK, WAIT FOR OTHERS',
-            pencilFillColor: isCorrect
-                ? AppColors.pencilGreenFill
-                : AppColors.pencilBlueFill,
-            onPressed: onClose,
-          ),
-        ],
       ),
     );
   }

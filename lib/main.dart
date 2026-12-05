@@ -1,6 +1,7 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 import 'firebase_options.dart';
 import 'screens/splash_screen.dart';
@@ -9,12 +10,13 @@ import 'utils/app_theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ]);
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
-  // Sign in the player anonymously
-  if (FirebaseAuth.instance.currentUser == null) {
-    await FirebaseAuth.instance.signInAnonymously();
-  }
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   runApp(const RajaRaniApp());
 }
@@ -24,17 +26,24 @@ class RajaRaniApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final baseTheme = ThemeData(
+      scaffoldBackgroundColor: AppColors.deskBackdrop,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: AppColors.inkNavy,
+        primary: AppColors.inkNavy,
+        surface: AppColors.notebookPaper,
+      ),
+      useMaterial3: true,
+    );
+
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Raja Rani',
-      theme: ThemeData(
-        scaffoldBackgroundColor: AppColors.warmPaper,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: AppColors.ballpointBlue,
-          primary: AppColors.ballpointBlue,
-          surface: AppColors.paperWhite,
+      theme: baseTheme.copyWith(
+        textTheme: GoogleFonts.patrickHandTextTheme(baseTheme.textTheme).apply(
+          bodyColor: AppColors.inkNavy,
+          displayColor: AppColors.inkNavy,
         ),
-        useMaterial3: true,
       ),
       home: const SplashScreen(),
     );

@@ -46,6 +46,26 @@ class AppColors {
   /// Pencil grey (#77716A)
   static const Color pencilGrey = Color(0xFF77716A);
 
+  // Landscape Notebook Design System Tokens
+  static const Color deskBackdrop = Color(0xFFE5DFD3);
+  static const Color notebookPaper = Color(0xFFF7F4EB);
+  static const Color notebookLine = Color(0xFFC9D6EA);
+  static const Color marginCrimson = Color(0xFFD8433A);
+  static const Color inkNavy = Color(0xFF1F2A6B);
+  static const Color warningRed = Color(0xFFB3261E);
+  static const Color captionGrey = Color(0xFF4A4A5A);
+  static const Color cardWhite = Color(0xFFFFFDF6);
+  static const Color hatchGreenDark = Color(0xFFD3EBD3);
+  static const Color hatchGreenLight = Color(0xFFE6F4E3);
+  static const Color hatchBlueDark = Color(0xFFC6D2F2);
+  static const Color hatchBlueLight = Color(0xFFDCE4F8);
+  static const Color hatchYellowDark = Color(0xFFFFE9A8);
+  static const Color hatchYellowLight = Color(0xFFFFF3C9);
+  static const Color chitCream = Color(0xFFEDE8DA);
+  static const Color chitCrease = Color(0xFFB9B29C);
+  static const Color navyShadow15 = Color(0x261F2A6B);
+  static const Color modalBarrier = Color(0x6B1F2A6B);
+
   /// Turmeric yellow highlight (#D19A32)
   static const Color turmeric = Color(0xFFD19A32);
 
@@ -139,6 +159,54 @@ class AppTypography {
     fontWeight: FontWeight.w700,
     fontStyle: FontStyle.italic,
   );
+
+  static TextStyle kalam({
+    double fontSize = 20,
+    FontWeight fontWeight = FontWeight.w700,
+    Color color = AppColors.inkNavy,
+    double letterSpacing = 0.5,
+    double? height,
+  }) {
+    return GoogleFonts.kalam(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing,
+      height: height,
+    );
+  }
+
+  static TextStyle caveat({
+    double fontSize = 18,
+    FontWeight fontWeight = FontWeight.w700,
+    Color color = AppColors.captionGrey,
+    double letterSpacing = 0.4,
+    double? height,
+  }) {
+    return GoogleFonts.caveat(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing,
+      height: height,
+    );
+  }
+
+  static TextStyle patrick({
+    double fontSize = 14,
+    FontWeight fontWeight = FontWeight.w600,
+    Color color = AppColors.inkNavy,
+    double letterSpacing = 0.2,
+    double? height,
+  }) {
+    return GoogleFonts.patrickHand(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing,
+      height: height,
+    );
+  }
 }
 
 class AppDecorations {

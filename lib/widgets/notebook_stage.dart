@@ -1,0 +1,1491 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+import '../utils/app_theme.dart';
+
+/// Shared player name & session profile store for the landscape UI.
+class PlayerSessionStore {
+  static final ValueNotifier<String> playerName = ValueNotifier<String>('');
+  static final ValueNotifier<String> coinsText = ValueNotifier<String>(
+    '100000',
+  );
+
+  static bool get hasName => playerName.value.trim().isNotEmpty;
+
+  static String get effectiveName {
+    final trimmed = playerName.value.trim();
+    return trimmed.isEmpty ? 'Player' : trimmed;
+  }
+
+  static void setPlayerName(String name) {
+    playerName.value = name.trim();
+  }
+}
+
+/// Hatched pencil-fill color styles defined by the notebook design tokens.
+enum NotebookHatchStyle { none, green, blue, yellow }
+
+/// Logical dimensions of the landscape notebook canvas.
+const double kNotebookStageWidth = 844.0;
+const double kNotebookStageHeight = 390.0;
+
+/// Fullscreen landscape notebook stage scaled inside `FittedBox(fit: BoxFit.contain)`
+/// on an `844 x 390` logical canvas over the `#E5DFD3` desk backdrop.
+class NotebookStage extends StatelessWidget {
+  final List<Widget> children;
+  final Widget? floatingDebugChip;
+  final Widget? modalOverlay;
+  final bool resizeToAvoidBottomInset;
+
+  const NotebookStage({
+    super.key,
+    required this.children,
+    this.floatingDebugChip,
+    this.modalOverlay,
+    this.resizeToAvoidBottomInset = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.deskBackdrop,
+      resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+      body: SafeArea(
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.contain,
+            child: Container(
+              width: kNotebookStageWidth,
+              height: kNotebookStageHeight,
+              decoration: const BoxDecoration(
+                color: AppColors.notebookPaper,
+                boxShadow: [
+                  BoxShadow(
+                    color: Color(0x28000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: ClipRect(
+                child: Stack(
+                  clipBehavior: Clip.hardEdge,
+                  children: [
+                    const Positioned.fill(
+                      child: CustomPaint(painter: _NotebookStagePaperPainter()),
+                    ),
+                    ...children,
+                    if (kDebugMode && floatingDebugChip != null)
+                      Positioned(
+                        top: 6,
+                        left: 0,
+                        right: 0,
+                        child: Center(child: floatingDebugChip!),
+                      ),
+                    if (modalOverlay != null) Positioned.fill(child: modalOverlay!),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NotebookStagePaperPainter extends CustomPainter {
+  const _NotebookStagePaperPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bgPaint = Paint()..color = AppColors.notebookPaper;
+    canvas.drawRect(Offset.zero & size, bgPaint);
+
+    final rulePaint = Paint()
+      ..color = AppColors.notebookLine
+      ..strokeWidth = 1.0
+      ..style = PaintingStyle.stroke;
+
+    for (double y = 32.0; y < size.height; y += 32.0) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), rulePaint);
+    }
+
+    final marginPaint = Paint()
+      ..color = AppColors.marginCrimson
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke;
+
+    canvas.drawLine(const Offset(40, 0), Offset(40, size.height), marginPaint);
+    canvas.drawLine(const Offset(45, 0), Offset(45, size.height), marginPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _NotebookStagePaperPainter oldDelegate) => false;
+}
+
+/// 45-degree diagonal 4px hatched pencil fill painter.
+class HatchedFillPainter extends CustomPainter {
+  final Color stripeColor;
+  final Color baseColor;
+
+  const HatchedFillPainter({
+    required this.stripeColor,
+    required this.baseColor,
+  });
+
+  factory HatchedFillPainter.fromStyle(NotebookHatchStyle style) {
+    switch (style) {
+      case NotebookHatchStyle.green:
+        return const HatchedFillPainter(
+          stripeColor: AppColors.hatchGreenDark,
+          baseColor: AppColors.hatchGreenLight,
+        );
+      case NotebookHatchStyle.blue:
+        return const HatchedFillPainter(
+          stripeColor: AppColors.hatchBlueDark,
+          baseColor: AppColors.hatchBlueLight,
+        );
+      case NotebookHatchStyle.yellow:
+        return const HatchedFillPainter(
+          stripeColor: AppColors.hatchYellowDark,
+          baseColor: AppColors.hatchYellowLight,
+        );
+      case NotebookHatchStyle.none:
+        return const HatchedFillPainter(
+          stripeColor: AppColors.cardWhite,
+          baseColor: AppColors.cardWhite,
+        );
+    }
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, Paint()..color = baseColor);
+
+    if (stripeColor != baseColor) {
+      final stripePaint = Paint()
+        ..color = stripeColor
+        ..strokeWidth = 4.0
+        ..style = PaintingStyle.stroke;
+
+      const double step = 8.0;
+      for (double x = -size.height; x < size.width + size.height; x += step) {
+        canvas.drawLine(
+          Offset(x, size.height),
+          Offset(x + size.height, 0),
+          stripePaint,
+        );
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant HatchedFillPainter oldDelegate) {
+    return oldDelegate.stripeColor != stripeColor ||
+        oldDelegate.baseColor != baseColor;
+  }
+}
+
+/// Notebook card with 2.5px navy border, alternating irregular corners,
+/// 3px/4px hard offset shadow at 15% navy, optional rotation, and press scale.
+class NotebookCard extends StatefulWidget {
+  final Widget child;
+  final double? width;
+  final double? height;
+  final NotebookHatchStyle hatch;
+  final Color? backgroundColor;
+  final Color borderColor;
+  final double borderWidth;
+  final BorderRadius? borderRadius;
+  final Offset shadowOffset;
+  final double rotationDegrees;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onTap;
+  final bool enabled;
+
+  const NotebookCard({
+    super.key,
+    required this.child,
+    this.width,
+    this.height,
+    this.hatch = NotebookHatchStyle.none,
+    this.backgroundColor,
+    this.borderColor = AppColors.inkNavy,
+    this.borderWidth = 2.5,
+    this.borderRadius,
+    this.shadowOffset = const Offset(3, 4),
+    this.rotationDegrees = 0.0,
+    this.padding = EdgeInsets.zero,
+    this.onTap,
+    this.enabled = true,
+  });
+
+  static const BorderRadius irregularCorners = BorderRadius.only(
+    topLeft: Radius.circular(14),
+    topRight: Radius.circular(8),
+    bottomRight: Radius.circular(16),
+    bottomLeft: Radius.circular(10),
+  );
+
+  @override
+  State<NotebookCard> createState() => _NotebookCardState();
+}
+
+class _NotebookCardState extends State<NotebookCard> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final BorderRadius radius =
+        widget.borderRadius ?? NotebookCard.irregularCorners;
+    final bool interactive = widget.onTap != null && widget.enabled;
+
+    Widget cardBody = AnimatedScale(
+      scale: _pressed ? 0.96 : 1.0,
+      duration: const Duration(milliseconds: 90),
+      curve: Curves.easeOut,
+      child: Container(
+        width: widget.width,
+        height: widget.height,
+        constraints: interactive
+            ? const BoxConstraints(minWidth: 44, minHeight: 44)
+            : null,
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.navyShadow15,
+              blurRadius: 0,
+              spreadRadius: 0,
+              offset: _pressed
+                  ? Offset(
+                      widget.shadowOffset.dx * 0.5,
+                      widget.shadowOffset.dy * 0.5,
+                    )
+                  : widget.shadowOffset,
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              Positioned.fill(
+                child: widget.backgroundColor != null
+                    ? ColoredBox(color: widget.backgroundColor!)
+                    : widget.hatch == NotebookHatchStyle.none
+                    ? const ColoredBox(color: AppColors.cardWhite)
+                    : CustomPaint(
+                        painter: HatchedFillPainter.fromStyle(widget.hatch),
+                      ),
+              ),
+              Padding(padding: widget.padding, child: widget.child),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: radius,
+                      border: Border.all(
+                        color: widget.borderColor,
+                        width: widget.borderWidth,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (widget.rotationDegrees != 0.0) {
+      cardBody = Transform.rotate(
+        angle: widget.rotationDegrees * math.pi / 180.0,
+        child: cardBody,
+      );
+    }
+
+    if (!interactive) {
+      return cardBody;
+    }
+
+    return Semantics(
+      button: true,
+      enabled: widget.enabled,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) {
+            setState(() => _pressed = false);
+            widget.onTap?.call();
+          },
+          onTapCancel: () => setState(() => _pressed = false),
+          child: cardBody,
+        ),
+      ),
+    );
+  }
+}
+
+/// Custom-painted hand-drawn UI icon types (no emoji).
+enum NotebookIconType { settings, bell, help, back, close, plus, minus, edit }
+
+/// 44x44 minimum hand-drawn notebook icon button.
+class NotebookIconButton extends StatelessWidget {
+  final NotebookIconType icon;
+  final VoidCallback onTap;
+  final bool showRedDot;
+  final double size;
+  final NotebookHatchStyle hatch;
+  final Color? backgroundColor;
+  final String? tooltip;
+
+  const NotebookIconButton({
+    super.key,
+    required this.icon,
+    required this.onTap,
+    this.showRedDot = false,
+    this.size = 44,
+    this.hatch = NotebookHatchStyle.none,
+    this.backgroundColor,
+    this.tooltip,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final button = NotebookCard(
+      width: size,
+      height: size,
+      hatch: hatch,
+      backgroundColor: backgroundColor,
+      borderRadius: const BorderRadius.only(
+        topLeft: Radius.circular(11),
+        topRight: Radius.circular(8),
+        bottomRight: Radius.circular(12),
+        bottomLeft: Radius.circular(9),
+      ),
+      shadowOffset: const Offset(2, 3),
+      onTap: onTap,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Center(
+            child: icon == NotebookIconType.help
+                ? Text(
+                    '?',
+                    style: GoogleFonts.kalam(
+                      fontSize: size * 0.52,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.inkNavy,
+                      height: 1.0,
+                    ),
+                  )
+                : CustomPaint(
+                    size: Size(size * 0.54, size * 0.54),
+                    painter: _NotebookIconPainter(icon),
+                  ),
+          ),
+          if (showRedDot)
+            Positioned(
+              top: 5,
+              right: 5,
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: AppColors.marginCrimson,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.inkNavy, width: 1.5),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    if (tooltip != null) {
+      return Tooltip(message: tooltip!, child: button);
+    }
+    return button;
+  }
+}
+
+class _NotebookIconPainter extends CustomPainter {
+  final NotebookIconType type;
+
+  const _NotebookIconPainter(this.type);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..color = AppColors.inkNavy
+      ..strokeWidth = 2.1
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final r = math.min(cx, cy);
+
+    switch (type) {
+      case NotebookIconType.settings:
+        canvas.drawCircle(Offset(cx, cy), r * 0.34, stroke);
+        canvas.drawCircle(Offset(cx, cy), r * 0.62, stroke);
+        for (int i = 0; i < 8; i++) {
+          final a = i * math.pi / 4;
+          canvas.drawLine(
+            Offset(cx + math.cos(a) * r * 0.62, cy + math.sin(a) * r * 0.62),
+            Offset(cx + math.cos(a) * r * 0.90, cy + math.sin(a) * r * 0.90),
+            stroke,
+          );
+        }
+      case NotebookIconType.bell:
+        final bellPath = Path()
+          ..moveTo(cx - r * 0.62, cy + r * 0.38)
+          ..lineTo(cx + r * 0.62, cy + r * 0.38)
+          ..quadraticBezierTo(
+            cx + r * 0.50,
+            cy + r * 0.10,
+            cx + r * 0.44,
+            cy - r * 0.28,
+          )
+          ..arcToPoint(
+            Offset(cx - r * 0.44, cy - r * 0.28),
+            radius: Radius.circular(r * 0.46),
+            clockwise: false,
+          )
+          ..quadraticBezierTo(
+            cx - r * 0.50,
+            cy + r * 0.10,
+            cx - r * 0.62,
+            cy + r * 0.38,
+          )
+          ..close();
+        canvas.drawPath(bellPath, stroke);
+        canvas.drawArc(
+          Rect.fromCenter(
+            center: Offset(cx, cy + r * 0.42),
+            width: r * 0.44,
+            height: r * 0.42,
+          ),
+          0,
+          math.pi,
+          false,
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(cx, cy - r * 0.74),
+          Offset(cx, cy - r * 0.90),
+          stroke,
+        );
+      case NotebookIconType.help:
+        break;
+      case NotebookIconType.back:
+        canvas.drawLine(
+          Offset(cx + r * 0.65, cy),
+          Offset(cx - r * 0.60, cy),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(cx - r * 0.10, cy - r * 0.50),
+          Offset(cx - r * 0.62, cy),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(cx - r * 0.10, cy + r * 0.50),
+          Offset(cx - r * 0.62, cy),
+          stroke,
+        );
+      case NotebookIconType.close:
+        canvas.drawLine(
+          Offset(cx - r * 0.52, cy - r * 0.52),
+          Offset(cx + r * 0.52, cy + r * 0.52),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(cx + r * 0.52, cy - r * 0.52),
+          Offset(cx - r * 0.52, cy + r * 0.52),
+          stroke,
+        );
+      case NotebookIconType.plus:
+        canvas.drawLine(
+          Offset(cx - r * 0.52, cy),
+          Offset(cx + r * 0.52, cy),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(cx, cy - r * 0.52),
+          Offset(cx, cy + r * 0.52),
+          stroke,
+        );
+      case NotebookIconType.minus:
+        canvas.drawLine(
+          Offset(cx - r * 0.52, cy),
+          Offset(cx + r * 0.52, cy),
+          stroke,
+        );
+      case NotebookIconType.edit:
+        final pencil = Path()
+          ..moveTo(cx - r * 0.55, cy + r * 0.55)
+          ..lineTo(cx - r * 0.40, cy + r * 0.10)
+          ..lineTo(cx + r * 0.35, cy - r * 0.65)
+          ..lineTo(cx + r * 0.65, cy - r * 0.35)
+          ..lineTo(cx - r * 0.10, cy + r * 0.40)
+          ..close();
+        canvas.drawPath(pencil, stroke);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _NotebookIconPainter oldDelegate) =>
+      oldDelegate.type != type;
+}
+
+/// Custom-painted Google 'G' mark for the Sign-In button (zero asset/emoji).
+class GoogleMarkPainter extends CustomPainter {
+  const GoogleMarkPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final r = math.min(cx, cy) * 0.85;
+    final rect = Rect.fromCircle(center: Offset(cx, cy), radius: r);
+    final w = r * 0.36;
+
+    Paint arcPaint(Color c) => Paint()
+      ..color = c
+      ..strokeWidth = w
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.butt;
+
+    canvas.drawArc(rect, -0.55, 1.15, false, arcPaint(const Color(0xFF4285F4)));
+    canvas.drawArc(rect, 0.55, 1.55, false, arcPaint(const Color(0xFF34A853)));
+    canvas.drawArc(rect, 2.05, 1.45, false, arcPaint(const Color(0xFFFBBC05)));
+    canvas.drawArc(rect, 3.45, 2.15, false, arcPaint(const Color(0xFFEA4335)));
+
+    canvas.drawLine(
+      Offset(cx, cy),
+      Offset(cx + r * 0.92, cy),
+      Paint()
+        ..color = const Color(0xFF4285F4)
+        ..strokeWidth = w
+        ..strokeCap = StrokeCap.butt,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant GoogleMarkPainter oldDelegate) => false;
+}
+
+/// Role emblem painted cleanly in navy/role ink for Screen 7 & Screen 10.
+class RoleEmblemIcon extends StatelessWidget {
+  final String role;
+  final double size;
+
+  const RoleEmblemIcon({super.key, required this.role, this.size = 40});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size(size, size),
+      painter: _RoleEmblemPainter(role.toUpperCase()),
+    );
+  }
+}
+
+class _RoleEmblemPainter extends CustomPainter {
+  final String role;
+
+  const _RoleEmblemPainter(this.role);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..color = AppColors.inkNavy
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    final fill = Paint()
+      ..color = AppColors.hatchYellowLight
+      ..style = PaintingStyle.fill;
+
+    final w = size.width;
+    final h = size.height;
+
+    if (role == 'RAJA' || role == 'RANI') {
+      final path = Path()
+        ..moveTo(w * 0.14, h * 0.74)
+        ..lineTo(w * 0.10, h * 0.30)
+        ..lineTo(w * 0.33, h * 0.50)
+        ..lineTo(w * 0.50, h * 0.18)
+        ..lineTo(w * 0.67, h * 0.50)
+        ..lineTo(w * 0.90, h * 0.30)
+        ..lineTo(w * 0.86, h * 0.74)
+        ..close();
+      canvas.drawPath(path, fill);
+      canvas.drawPath(path, stroke);
+      if (role == 'RANI') {
+        canvas.drawCircle(
+          Offset(w * 0.50, h * 0.58),
+          w * 0.08,
+          Paint()..color = AppColors.marginCrimson,
+        );
+      }
+    } else if (role == 'MANTHIRI') {
+      final scroll = Rect.fromLTWH(w * 0.20, h * 0.18, w * 0.60, h * 0.64);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(scroll, const Radius.circular(6)),
+        fill,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(scroll, const Radius.circular(6)),
+        stroke,
+      );
+      canvas.drawLine(
+        Offset(w * 0.32, h * 0.38),
+        Offset(w * 0.68, h * 0.38),
+        stroke,
+      );
+      canvas.drawLine(
+        Offset(w * 0.32, h * 0.54),
+        Offset(w * 0.68, h * 0.54),
+        stroke,
+      );
+    } else if (role == 'SIPPAI') {
+      final shield = Path()
+        ..moveTo(w * 0.20, h * 0.20)
+        ..lineTo(w * 0.80, h * 0.20)
+        ..lineTo(w * 0.80, h * 0.56)
+        ..quadraticBezierTo(w * 0.50, h * 0.86, w * 0.50, h * 0.86)
+        ..quadraticBezierTo(w * 0.50, h * 0.86, w * 0.20, h * 0.56)
+        ..close();
+      canvas.drawPath(shield, fill);
+      canvas.drawPath(shield, stroke);
+      canvas.drawLine(
+        Offset(w * 0.50, h * 0.26),
+        Offset(w * 0.50, h * 0.74),
+        stroke,
+      );
+    } else if (role == 'POLICE') {
+      final star = Path()
+        ..moveTo(w * 0.50, h * 0.12)
+        ..lineTo(w * 0.61, h * 0.36)
+        ..lineTo(w * 0.88, h * 0.38)
+        ..lineTo(w * 0.67, h * 0.56)
+        ..lineTo(w * 0.74, h * 0.84)
+        ..lineTo(w * 0.50, h * 0.68)
+        ..lineTo(w * 0.26, h * 0.84)
+        ..lineTo(w * 0.33, h * 0.56)
+        ..lineTo(w * 0.12, h * 0.38)
+        ..lineTo(w * 0.39, h * 0.36)
+        ..close();
+      canvas.drawPath(star, fill);
+      canvas.drawPath(star, stroke);
+    } else {
+      // Thirudan
+      final hood = Path()
+        ..moveTo(w * 0.16, h * 0.55)
+        ..quadraticBezierTo(w * 0.50, h * 0.15, w * 0.84, h * 0.55)
+        ..lineTo(w * 0.78, h * 0.76)
+        ..lineTo(w * 0.22, h * 0.76)
+        ..close();
+      canvas.drawPath(hood, Paint()..color = AppColors.hatchBlueLight);
+      canvas.drawPath(hood, stroke);
+      canvas.drawCircle(
+        Offset(w * 0.38, h * 0.52),
+        w * 0.06,
+        Paint()..color = AppColors.inkNavy,
+      );
+      canvas.drawCircle(
+        Offset(w * 0.62, h * 0.52),
+        w * 0.06,
+        Paint()..color = AppColors.inkNavy,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RoleEmblemPainter oldDelegate) =>
+      oldDelegate.role != role;
+}
+
+/// Shared modal helper that scales dialogs identically to the `844 x 390` notebook stage.
+Future<T?> showNotebookStageDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+}) {
+  return showDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    barrierColor: AppColors.modalBarrier,
+    builder: (dialogContext) {
+      return Center(
+        child: FittedBox(
+          fit: BoxFit.contain,
+          child: SizedBox(
+            width: kNotebookStageWidth,
+            height: kNotebookStageHeight,
+            child: Material(
+              type: MaterialType.transparency,
+              child: builder(dialogContext),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Prompts the user to enter or update their player display name.
+Future<String?> showPlayerNameDialog(
+  BuildContext context, {
+  String title = 'YOUR NAME',
+  String confirmLabel = 'SAVE NAME',
+}) {
+  final controller = TextEditingController(
+    text: PlayerSessionStore.playerName.value,
+  );
+  return showNotebookStageDialog<String>(
+    context: context,
+    builder: (ctx) => Stack(
+      children: [
+        Positioned(
+          left: 232,
+          top: 90,
+          width: 380,
+          height: 210,
+          child: NotebookCard(
+            backgroundColor: AppColors.cardWhite,
+            shadowOffset: const Offset(4, 6),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  title,
+                  style: GoogleFonts.kalam(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.inkNavy,
+                  ),
+                ),
+                Container(
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: AppColors.notebookPaper,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.inkNavy, width: 2.2),
+                  ),
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: TextField(
+                    controller: controller,
+                    autofocus: true,
+                    textAlign: TextAlign.center,
+                    maxLength: 16,
+                    style: GoogleFonts.caveat(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.inkNavy,
+                    ),
+                    decoration: InputDecoration(
+                      border: InputBorder.none,
+                      counterText: '',
+                      hintText: 'Enter your name...',
+                      hintStyle: GoogleFonts.caveat(
+                        fontSize: 20,
+                        color: AppColors.captionGrey,
+                      ),
+                    ),
+                    onSubmitted: (val) {
+                      final trimmed = val.trim();
+                      if (trimmed.isEmpty) return;
+                      PlayerSessionStore.setPlayerName(trimmed);
+                      Navigator.of(ctx).pop(trimmed);
+                    },
+                  ),
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    NotebookCard(
+                      width: 110,
+                      height: 44,
+                      backgroundColor: AppColors.cardWhite,
+                      onTap: () => Navigator.of(ctx).pop(),
+                      child: Center(
+                        child: Text(
+                          'CANCEL',
+                          style: GoogleFonts.kalam(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.captionGrey,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    NotebookCard(
+                      width: 150,
+                      height: 44,
+                      hatch: NotebookHatchStyle.green,
+                      onTap: () {
+                        final trimmed = controller.text.trim();
+                        if (trimmed.isEmpty) return;
+                        PlayerSessionStore.setPlayerName(trimmed);
+                        Navigator.of(ctx).pop(trimmed);
+                      },
+                      child: Center(
+                        child: Text(
+                          confirmLabel,
+                          style: GoogleFonts.kalam(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.inkNavy,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Top utility bar positioned at `(left: 56, top: 6, right: 14, height: 48)` on `NotebookStage`.
+class TopBar extends StatelessWidget {
+  final String? coinsText;
+  final String? playerName;
+  final VoidCallback? onBack;
+  final VoidCallback? onSettingsTap;
+  final VoidCallback? onBellTap;
+  final VoidCallback? onHelpTap;
+  final bool showBellDot;
+
+  const TopBar({
+    super.key,
+    this.coinsText,
+    this.playerName,
+    this.onBack,
+    this.onSettingsTap,
+    this.onBellTap,
+    this.onHelpTap,
+    this.showBellDot = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: 56,
+      top: 6,
+      right: 14,
+      height: 48,
+      child: ValueListenableBuilder<String>(
+        valueListenable: PlayerSessionStore.playerName,
+        builder: (context, storedName, _) {
+          final String displayName =
+              (playerName != null && playerName!.trim().isNotEmpty)
+              ? playerName!.trim()
+              : (storedName.isNotEmpty ? storedName : 'Player');
+          final String initial = displayName.characters.first.toUpperCase();
+          final String coins = coinsText ?? PlayerSessionStore.coinsText.value;
+
+          return Row(
+            children: [
+              if (onBack != null) ...[
+                NotebookIconButton(
+                  icon: NotebookIconType.back,
+                  tooltip: 'Back',
+                  onTap: onBack!,
+                ),
+                const SizedBox(width: 8),
+              ],
+              Semantics(
+                button: true,
+                label: 'Player profile: $displayName',
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => _openSettings(context),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: AppColors.hatchYellowDark,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: AppColors.inkNavy,
+                          width: 2.5,
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: AppColors.navyShadow15,
+                            blurRadius: 0,
+                            offset: Offset(2, 3),
+                          ),
+                        ],
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        initial,
+                        style: GoogleFonts.kalam(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.inkNavy,
+                          height: 1.0,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              NotebookCard(
+                height: 36,
+                hatch: NotebookHatchStyle.yellow,
+                borderRadius: BorderRadius.circular(18),
+                shadowOffset: const Offset(2, 3),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Center(
+                  child: Text(
+                    '★ $coins',
+                    style: GoogleFonts.kalam(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.inkNavy,
+                      height: 1.1,
+                    ),
+                  ),
+                ),
+              ),
+              if (storedName.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Text(
+                  displayName,
+                  style: GoogleFonts.caveat(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.captionGrey,
+                  ),
+                ),
+              ],
+              const Spacer(),
+              NotebookIconButton(
+                icon: NotebookIconType.settings,
+                tooltip: 'Settings',
+                onTap: onSettingsTap ?? () => _openSettings(context),
+              ),
+              const SizedBox(width: 8),
+              NotebookIconButton(
+                icon: NotebookIconType.bell,
+                showRedDot: showBellDot,
+                tooltip: 'Notifications',
+                onTap: onBellTap ?? () => _openNotifications(context),
+              ),
+              const SizedBox(width: 8),
+              NotebookIconButton(
+                icon: NotebookIconType.help,
+                tooltip: 'How to play',
+                onTap: onHelpTap ?? () => _openHelp(context),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _openSettings(BuildContext context) {
+    showPlayerNameDialog(
+      context,
+      title: 'PLAYER SETTINGS',
+      confirmLabel: 'SAVE',
+    );
+  }
+
+  void _openNotifications(BuildContext context) {
+    showNotebookStageDialog<void>(
+      context: context,
+      builder: (ctx) => Stack(
+        children: [
+          Positioned(
+            left: 202,
+            top: 76,
+            width: 440,
+            height: 238,
+            child: NotebookCard(
+              backgroundColor: AppColors.cardWhite,
+              shadowOffset: const Offset(4, 6),
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'NOTIFICATIONS',
+                        style: GoogleFonts.kalam(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.inkNavy,
+                        ),
+                      ),
+                      NotebookIconButton(
+                        icon: NotebookIconType.close,
+                        onTap: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  NotebookCard(
+                    hatch: NotebookHatchStyle.yellow,
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '6-Player Table Ready',
+                          style: GoogleFonts.kalam(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.inkNavy,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Host a room and share the 6-character code. Everyone unfolds one folded paper chit each round!',
+                          style: GoogleFonts.patrickHand(
+                            fontSize: 14,
+                            color: AppColors.captionGrey,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openHelp(BuildContext context) {
+    const roles = [
+      ('Raja', '5000 pts', 'Finds Rani'),
+      ('Rani', '3000 pts', 'Finds Manthiri'),
+      ('Manthiri', '2000 pts', 'Finds Sippai'),
+      ('Sippai', '1000 pts', 'Finds Police'),
+      ('Police', '500 pts', 'Finds Thirudan'),
+      ('Thirudan', '0 pts', 'Stay hidden!'),
+    ];
+    showNotebookStageDialog<void>(
+      context: context,
+      builder: (ctx) => Stack(
+        children: [
+          Positioned(
+            left: 142,
+            top: 44,
+            width: 560,
+            height: 302,
+            child: NotebookCard(
+              backgroundColor: AppColors.cardWhite,
+              shadowOffset: const Offset(4, 6),
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'HOW TO PLAY — ROLE HIERARCHY',
+                        style: GoogleFonts.kalam(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.inkNavy,
+                        ),
+                      ),
+                      NotebookIconButton(
+                        icon: NotebookIconType.close,
+                        onTap: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: GridView.count(
+                      crossAxisCount: 3,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      childAspectRatio: 2.35,
+                      children: [
+                        for (final item in roles)
+                          NotebookCard(
+                            hatch: NotebookHatchStyle.yellow,
+                            borderWidth: 1.8,
+                            shadowOffset: const Offset(2, 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '${item.$1} (${item.$2})',
+                                  style: GoogleFonts.kalam(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.inkNavy,
+                                  ),
+                                ),
+                                Text(
+                                  item.$3,
+                                  style: GoogleFonts.caveat(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.captionGrey,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Chain: Raja -> Rani -> Manthiri -> Sippai -> Police -> Thirudan. Correct guess locks your role; wrong guess swaps roles!',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.patrickHand(
+                      fontSize: 13,
+                      color: AppColors.inkNavy,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The 6 fixed seat slots around the central table (`120 x 62` each).
+enum TableSeatSlot {
+  bottom,
+  lowerLeft,
+  upperLeft,
+  top,
+  upperRight,
+  lowerRight,
+}
+
+extension TableSeatSlotRect on TableSeatSlot {
+  Rect get rect {
+    switch (this) {
+      case TableSeatSlot.top:
+        return const Rect.fromLTWH(362, 58, 120, 62);
+      case TableSeatSlot.upperLeft:
+        return const Rect.fromLTWH(130, 98, 120, 62);
+      case TableSeatSlot.upperRight:
+        return const Rect.fromLTWH(594, 98, 120, 62);
+      case TableSeatSlot.lowerLeft:
+        return const Rect.fromLTWH(130, 228, 120, 62);
+      case TableSeatSlot.lowerRight:
+        return const Rect.fromLTWH(594, 228, 120, 62);
+      case TableSeatSlot.bottom:
+        return const Rect.fromLTWH(362, 290, 120, 62);
+    }
+  }
+}
+
+/// Clockwise seat order around the table with current player always at `bottom`,
+/// followed by up to 5 remaining players clockwise starting from `lowerLeft`.
+const List<TableSeatSlot> kClockwiseTableSeats = [
+  TableSeatSlot.bottom,
+  TableSeatSlot.lowerLeft,
+  TableSeatSlot.upperLeft,
+  TableSeatSlot.top,
+  TableSeatSlot.upperRight,
+  TableSeatSlot.lowerRight,
+];
+
+/// Maps ordered players to the 6 table seat slots with [currentPlayerId] at [TableSeatSlot.bottom]
+/// and the other 5 placed clockwise starting from [TableSeatSlot.lowerLeft] by `joinedAt` order.
+Map<TableSeatSlot, T?> assignPlayersToTableSeats<T>({
+  required List<T> players,
+  required String Function(T) getId,
+  required String? currentPlayerId,
+}) {
+  final result = <TableSeatSlot, T?>{
+    for (final slot in kClockwiseTableSeats) slot: null,
+  };
+  if (players.isEmpty) return result;
+
+  T? selfPlayer;
+  final others = <T>[];
+  for (final p in players) {
+    if (selfPlayer == null &&
+        currentPlayerId != null &&
+        getId(p) == currentPlayerId) {
+      selfPlayer = p;
+    } else {
+      others.add(p);
+    }
+  }
+
+  if (selfPlayer == null && others.isNotEmpty) {
+    selfPlayer = others.removeAt(0);
+  }
+
+  result[TableSeatSlot.bottom] = selfPlayer;
+  for (int i = 0; i < others.length && i < 5; i++) {
+    result[kClockwiseTableSeats[i + 1]] = others[i];
+  }
+  return result;
+}
+
+/// Shared 6-seat multiplayer table layout (Screens 5, 6, 8, 9).
+/// Renders central table at `(left: 232, top: 92, width: 380, height: 200)`
+/// and 6 seats (`120 x 62`) around it.
+class TableLayout extends StatelessWidget {
+  final NotebookHatchStyle tableHatch;
+  final double tableRotationDegrees;
+  final Widget tableChild;
+  final Map<TableSeatSlot, Widget> seatWidgets;
+
+  const TableLayout({
+    super.key,
+    required this.tableHatch,
+    this.tableRotationDegrees = 0.0,
+    required this.tableChild,
+    required this.seatWidgets,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: 232,
+            top: 92,
+            width: 380,
+            height: 200,
+            child: NotebookCard(
+              width: 380,
+              height: 200,
+              hatch: tableHatch,
+              rotationDegrees: tableRotationDegrees,
+              padding: const EdgeInsets.fromLTRB(20, 28, 20, 10),
+              child: tableChild,
+            ),
+          ),
+          for (final slot in kClockwiseTableSeats)
+            Positioned(
+              left: slot.rect.left,
+              top: slot.rect.top,
+              width: slot.rect.width,
+              height: slot.rect.height,
+              child: seatWidgets[slot] ?? const SizedBox.shrink(),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Standardized `120 x 62` seat card used around `TableLayout`.
+class TableSeatCard extends StatelessWidget {
+  final String name;
+  final String? badgeText;
+  final Color badgeColor;
+  final String? subtitle;
+  final NotebookHatchStyle hatch;
+  final Color? backgroundColor;
+  final Color borderColor;
+  final double borderWidth;
+  final VoidCallback? onTap;
+  final bool isEmpty;
+
+  const TableSeatCard({
+    super.key,
+    required this.name,
+    this.badgeText,
+    this.badgeColor = AppColors.inkNavy,
+    this.subtitle,
+    this.hatch = NotebookHatchStyle.none,
+    this.backgroundColor,
+    this.borderColor = AppColors.inkNavy,
+    this.borderWidth = 2.5,
+    this.onTap,
+    this.isEmpty = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (isEmpty) {
+      return NotebookCard(
+        width: 120,
+        height: 62,
+        backgroundColor: AppColors.notebookPaper.withValues(alpha: 0.72),
+        borderColor: AppColors.inkNavy.withValues(alpha: 0.35),
+        borderWidth: 1.8,
+        shadowOffset: const Offset(2, 2),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Center(
+          child: Text(
+            name,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.caveat(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: AppColors.captionGrey.withValues(alpha: 0.7),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return NotebookCard(
+      width: 120,
+      height: 62,
+      hatch: hatch,
+      backgroundColor: backgroundColor,
+      borderColor: borderColor,
+      borderWidth: borderWidth,
+      shadowOffset: const Offset(2, 3),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      onTap: onTap,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (badgeText != null && badgeText!.isNotEmpty) ...[
+            Text(
+              badgeText!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.kalam(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                color: badgeColor,
+                height: 1.0,
+              ),
+            ),
+            const SizedBox(height: 2),
+          ],
+          Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.patrickHand(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: AppColors.inkNavy,
+              height: 1.05,
+            ),
+          ),
+          if (subtitle != null && subtitle!.isNotEmpty) ...[
+            const SizedBox(height: 1),
+            Text(
+              subtitle!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.caveat(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.captionGrey,
+                height: 1.0,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Top-center floating debug pill shown ONLY when `kDebugMode` is true.
+class FloatingDebugChip extends StatelessWidget {
+  final Widget child;
+
+  const FloatingDebugChip({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!kDebugMode) return const SizedBox.shrink();
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppColors.warningRed.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: AppColors.inkNavy, width: 1.8),
+        boxShadow: const [
+          BoxShadow(
+            color: AppColors.navyShadow15,
+            blurRadius: 0,
+            offset: Offset(2, 2),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Shows a consistent notebook-styled SnackBar message.
+void showNotebookSnackBar(
+  BuildContext context,
+  String message, {
+  bool isError = false,
+}) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(
+          message,
+          style: GoogleFonts.patrickHand(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: AppColors.cardWhite,
+          ),
+        ),
+        backgroundColor: isError ? AppColors.warningRed : AppColors.inkNavy,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+}
