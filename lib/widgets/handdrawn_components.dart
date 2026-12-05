@@ -1349,68 +1349,166 @@ class _SecretRoleRevealDialogState extends State<SecretRoleRevealDialog> {
     });
   }
 
+  String _findNextTargetText(String role) {
+    switch (role.toUpperCase()) {
+      case 'RAJA':
+        return 'Find the Rani!';
+      case 'RANI':
+        return 'Find the Manthiri!';
+      case 'MANTHIRI':
+        return 'Find the Sippai!';
+      case 'SIPPAI':
+        return 'Find the Police!';
+      case 'POLICE':
+        return 'Find the Thirudan!';
+      case 'THIRUDAN':
+        return 'Stay hidden!';
+      default:
+        return 'Keep your chit safe!';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: const Color(0xFFF7F4EB),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: AppColors.ballpointBlue, width: 2),
-      ),
-      content: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'UNFOLDING PAPER CHIT...',
-              style: GoogleFonts.kalam(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.5,
-                color: AppColors.ballpointBlue,
-              ),
-            ),
-            const SizedBox(height: 16),
+    final String upperRole = widget.role.toUpperCase();
+    final String nextHint = _findNextTargetText(upperRole);
 
-            TornPaperChit(
-              label: 'YOUR ROLE',
-              role: widget.role,
-              points: widget.points,
-              isFolded: _isFolded,
-              isSelected: true,
-              width: 140,
-              height: 165,
-              onTap: _foldAndClose,
+    return Center(
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: SizedBox(
+          width: kNotebookStageWidth,
+          height: kNotebookStageHeight,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 152,
+                  top: 50,
+                  width: 540,
+                  height: 236,
+                  child: NotebookCard(
+                    width: 540,
+                    height: 236,
+                    backgroundColor: AppColors.cardWhite,
+                    shadowOffset: const Offset(4, 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 14,
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 146,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Transform.rotate(
+                                angle: -3.0 * 3.1415926535 / 180.0,
+                                child: TornPaperChit(
+                                  label: 'YOUR ROLE',
+                                  role: upperRole,
+                                  points: widget.points,
+                                  isFolded: _isFolded,
+                                  isSelected: true,
+                                  width: 120,
+                                  height: 150,
+                                  onTap: _foldAndClose,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                nextHint,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.caveat(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.inkNavy,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  RoleEmblemIcon(role: upperRole, size: 34),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      '$upperRole · ${widget.points} PTS',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.kalam(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.inkNavy,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  'KEEP IT SECRET!',
+                                  style: GoogleFonts.kalam(
+                                    fontSize: 34,
+                                    fontWeight: FontWeight.w900,
+                                    color: AppColors.warningRed,
+                                    height: 1.0,
+                                    letterSpacing: 1.0,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '$nextHint Do not show other players.',
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.caveat(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.captionGrey,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              NotebookCard(
+                                width: 230,
+                                height: 50,
+                                hatch: NotebookHatchStyle.blue,
+                                onTap: _foldAndClose,
+                                child: Center(
+                                  child: Text(
+                                    'GOT IT! KEEP SECRET',
+                                    style: GoogleFonts.kalam(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.inkNavy,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
-
-            const SizedBox(height: 20),
-            Text(
-              'KEEP IT SECRET!',
-              style: GoogleFonts.kalam(
-                fontSize: 20,
-                fontWeight: FontWeight.w900,
-                color: AppColors.redInk,
-                letterSpacing: 1.2,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Do not let other players see your screen.',
-              textAlign: TextAlign.center,
-              style: GoogleFonts.caveat(
-                fontSize: 16,
-                color: AppColors.pencilGrey,
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            HandDrawnButton(
-              label: 'GOT IT! KEEP SECRET',
-              pencilFillColor: AppColors.pencilBlueFill,
-              onPressed: _foldAndClose,
-            ),
-          ],
+          ),
         ),
       ),
     );
