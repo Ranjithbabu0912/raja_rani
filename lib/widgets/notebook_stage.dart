@@ -977,17 +977,6 @@ class TopBar extends StatelessWidget {
                   ),
                 ),
               ),
-              if (storedName.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Text(
-                  displayName,
-                  style: GoogleFonts.caveat(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.captionGrey,
-                  ),
-                ),
-              ],
               const Spacer(),
               NotebookIconButton(
                 icon: NotebookIconType.settings,
@@ -1221,17 +1210,17 @@ extension TableSeatSlotRect on TableSeatSlot {
   Rect get rect {
     switch (this) {
       case TableSeatSlot.top:
-        return const Rect.fromLTWH(362, 58, 120, 62);
+        return const Rect.fromLTWH(362, 58, 120, 58);
       case TableSeatSlot.upperLeft:
-        return const Rect.fromLTWH(130, 98, 120, 62);
+        return const Rect.fromLTWH(106, 132, 122, 60);
       case TableSeatSlot.upperRight:
-        return const Rect.fromLTWH(594, 98, 120, 62);
+        return const Rect.fromLTWH(616, 132, 122, 60);
       case TableSeatSlot.lowerLeft:
-        return const Rect.fromLTWH(130, 228, 120, 62);
+        return const Rect.fromLTWH(106, 234, 122, 60);
       case TableSeatSlot.lowerRight:
-        return const Rect.fromLTWH(594, 228, 120, 62);
+        return const Rect.fromLTWH(616, 234, 122, 60);
       case TableSeatSlot.bottom:
-        return const Rect.fromLTWH(362, 290, 120, 62);
+        return const Rect.fromLTWH(362, 320, 120, 58);
     }
   }
 }
@@ -1283,8 +1272,8 @@ Map<TableSeatSlot, T?> assignPlayersToTableSeats<T>({
 }
 
 /// Shared 6-seat multiplayer table layout (Screens 5, 6, 8, 9).
-/// Renders central table at `(left: 232, top: 92, width: 380, height: 200)`
-/// and 6 seats (`120 x 62`) around it.
+/// Renders non-overlapping central table at `(left: 242, top: 124, width: 360, height: 186)`
+/// with 6 seats spaced cleanly around it (`>= 8px` gap on every edge).
 class TableLayout extends StatelessWidget {
   final NotebookHatchStyle tableHatch;
   final double tableRotationDegrees;
@@ -1306,16 +1295,16 @@ class TableLayout extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Positioned(
-            left: 232,
-            top: 92,
-            width: 380,
-            height: 200,
+            left: 242,
+            top: 124,
+            width: 360,
+            height: 186,
             child: NotebookCard(
-              width: 380,
-              height: 200,
+              width: 360,
+              height: 186,
               hatch: tableHatch,
               rotationDegrees: tableRotationDegrees,
-              padding: const EdgeInsets.fromLTRB(20, 28, 20, 10),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
               child: tableChild,
             ),
           ),
@@ -1333,7 +1322,7 @@ class TableLayout extends StatelessWidget {
   }
 }
 
-/// Standardized `120 x 62` seat card used around `TableLayout`.
+/// Standardized seat card used around `TableLayout`.
 class TableSeatCard extends StatelessWidget {
   final String name;
   final String? badgeText;
@@ -1364,8 +1353,6 @@ class TableSeatCard extends StatelessWidget {
   Widget build(BuildContext context) {
     if (isEmpty) {
       return NotebookCard(
-        width: 120,
-        height: 62,
         backgroundColor: AppColors.notebookPaper.withValues(alpha: 0.72),
         borderColor: AppColors.inkNavy.withValues(alpha: 0.35),
         borderWidth: 1.8,
@@ -1388,60 +1375,64 @@ class TableSeatCard extends StatelessWidget {
     }
 
     return NotebookCard(
-      width: 120,
-      height: 62,
       hatch: hatch,
       backgroundColor: backgroundColor,
       borderColor: borderColor,
       borderWidth: borderWidth,
       shadowOffset: const Offset(2, 3),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       onTap: onTap,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (badgeText != null && badgeText!.isNotEmpty) ...[
-            Text(
-              badgeText!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.kalam(
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                color: badgeColor,
-                height: 1.0,
+      child: Center(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (badgeText != null && badgeText!.isNotEmpty) ...[
+                Text(
+                  badgeText!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.kalam(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: badgeColor,
+                    height: 1.0,
+                  ),
+                ),
+                const SizedBox(height: 2),
+              ],
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.patrickHand(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.inkNavy,
+                  height: 1.05,
+                ),
               ),
-            ),
-            const SizedBox(height: 2),
-          ],
-          Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.patrickHand(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: AppColors.inkNavy,
-              height: 1.05,
-            ),
+              if (subtitle != null && subtitle!.isNotEmpty) ...[
+                const SizedBox(height: 1),
+                Text(
+                  subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.caveat(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.captionGrey,
+                    height: 1.0,
+                  ),
+                ),
+              ],
+            ],
           ),
-          if (subtitle != null && subtitle!.isNotEmpty) ...[
-            const SizedBox(height: 1),
-            Text(
-              subtitle!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: GoogleFonts.caveat(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: AppColors.captionGrey,
-                height: 1.0,
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }

@@ -292,44 +292,16 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
             return NotebookStage(
               floatingDebugChip: kDebugMode
                   ? FloatingDebugChip(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'DEBUG · ${playerDocs.length}/6',
-                            style: GoogleFonts.kalam(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.cardWhite,
-                            ),
+                      child: Center(
+                        widthFactor: 1.0,
+                        child: Text(
+                          'DEBUG · ${playerDocs.length}/6 PLAYERS',
+                          style: GoogleFonts.kalam(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.cardWhite,
                           ),
-                          if (playerDocs.length < 6) ...[
-                            const SizedBox(width: 8),
-                            GestureDetector(
-                              onTap: _addSamplePlayers,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.hatchYellowDark,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  _isAddingSamples
-                                      ? 'Adding...'
-                                      : 'DEV: ADD 5 SAMPLE PLAYERS',
-                                  style: GoogleFonts.kalam(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.inkNavy,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
                     )
                   : null,

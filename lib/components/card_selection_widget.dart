@@ -280,12 +280,12 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
     }
 
     const chitPlacements = [
-      (left: 22.0, top: 6.0, angle: -18.0),
-      (left: 132.0, top: 2.0, angle: 11.0),
-      (left: 252.0, top: 8.0, angle: -9.0),
-      (left: 36.0, top: 48.0, angle: 16.0),
-      (left: 148.0, top: 46.0, angle: -20.0),
-      (left: 262.0, top: 44.0, angle: 8.0),
+      (left: 16.0, top: 4.0, angle: -18.0),
+      (left: 126.0, top: 2.0, angle: 11.0),
+      (left: 244.0, top: 6.0, angle: -9.0),
+      (left: 28.0, top: 52.0, angle: 16.0),
+      (left: 140.0, top: 50.0, angle: -20.0),
+      (left: 252.0, top: 48.0, angle: 8.0),
     ];
 
     return NotebookStage(
@@ -320,7 +320,7 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
               const SizedBox(height: 6),
               Expanded(
                 child: SizedBox(
-                  width: 336,
+                  width: 316,
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: [

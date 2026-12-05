@@ -108,6 +108,27 @@ void main() {
       expect(seats[TableSeatSlot.upperRight], 'p5');
       expect(seats[TableSeatSlot.lowerRight], 'p6');
     });
+
+    test('all 6 table seats have zero overlap with table or each other', () {
+      const tableRect = Rect.fromLTWH(242, 124, 360, 186);
+      final seatRects = [
+        for (final slot in kClockwiseTableSeats) slot.rect,
+      ];
+      for (int i = 0; i < seatRects.length; i++) {
+        expect(
+          seatRects[i].overlaps(tableRect),
+          isFalse,
+          reason: 'Seat $i (${seatRects[i]}) overlaps table $tableRect',
+        );
+        for (int j = i + 1; j < seatRects.length; j++) {
+          expect(
+            seatRects[i].overlaps(seatRects[j]),
+            isFalse,
+            reason: 'Seat $i overlaps seat $j',
+          );
+        }
+      }
+    });
   });
 
   group('All 10 landscape screens across 4 viewport sizes', () {

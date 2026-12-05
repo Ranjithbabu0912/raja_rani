@@ -742,7 +742,7 @@ class _GameScreenState extends State<GameScreen> {
           ),
         ),
         Positioned(
-          left: 130,
+          left: 122,
           top: 76,
           width: 600,
           height: 248,
@@ -888,7 +888,7 @@ class _RoleChainBar extends StatelessWidget {
               final bool isCurrent = currentLower == lower;
 
               return SizedBox(
-                width: 48,
+                width: 46,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
