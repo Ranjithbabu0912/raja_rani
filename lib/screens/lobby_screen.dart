@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../services/room_service.dart';
+import '../services/user_profile_service.dart';
 import '../utils/app_theme.dart';
 import '../widgets/notebook_stage.dart';
 import 'custom_rules_screen.dart';
@@ -29,7 +30,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
     if (_isCreating) return;
 
     String playerName = PlayerSessionStore.playerName.value.trim();
-    if (playerName.isEmpty) {
+    if (!PlayerSessionStore.hasCustomName) {
       final entered = await showPlayerNameDialog(
         context,
         title: 'HOST NAME',
@@ -42,6 +43,9 @@ class _LobbyScreenState extends State<LobbyScreen> {
     setState(() => _isCreating = true);
     try {
       final roomId = await _roomService.createRoom(playerName: playerName);
+      try {
+        await UserProfileService().setActiveRoomId(roomId);
+      } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => RoomLobbyScreen(roomId: roomId)),

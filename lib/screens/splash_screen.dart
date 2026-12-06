@@ -1,23 +1,90 @@
 import 'dart:math' as math;
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../services/user_profile_service.dart';
 import '../utils/app_theme.dart';
 import '../widgets/notebook_stage.dart';
 import 'lobby_screen.dart';
 import 'login_screen.dart';
+import 'room_lobby_screen.dart';
 
 /// Screen 1 — Start screen on the `844 x 390` notebook stage.
-class SplashScreen extends StatelessWidget {
+class SplashScreen extends StatefulWidget {
   final bool Function()? hasActiveSessionOverride;
 
   const SplashScreen({super.key, this.hasActiveSessionOverride});
 
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen> {
+  bool _checkingSession = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.hasActiveSessionOverride == null) {
+      _checkingSession = true;
+      _resolveStartupSession();
+    }
+  }
+
+  Future<void> _resolveStartupSession() async {
+    try {
+      final User? user = await FirebaseAuth.instance.authStateChanges().first;
+      if (!mounted) return;
+      if (user == null) {
+        setState(() => _checkingSession = false);
+        return;
+      }
+
+      final profileService = UserProfileService();
+      final profile = await profileService.ensureProfile();
+      if (!mounted) return;
+      if (profile != null) {
+        PlayerSessionStore.updateFromProfile(profile);
+      }
+
+      final String? activeRoomId = profile?.activeRoomId?.trim();
+      if (activeRoomId != null && activeRoomId.isNotEmpty) {
+        try {
+          final roomSnap = await FirebaseFirestore.instance
+              .collection('rooms')
+              .doc(activeRoomId)
+              .get();
+          final status = roomSnap.data()?['status']?.toString();
+          if (!mounted) return;
+          if (roomSnap.exists && status != null && status != 'completed') {
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute(
+                builder: (_) => RoomLobbyScreen(roomId: activeRoomId),
+              ),
+            );
+            return;
+          }
+          await profileService.setActiveRoomId(null);
+        } catch (_) {}
+      }
+
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const LobbyScreen()),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() => _checkingSession = false);
+      }
+    }
+  }
+
   bool _hasActiveSession() {
-    if (hasActiveSessionOverride != null) {
-      return hasActiveSessionOverride!();
+    if (widget.hasActiveSessionOverride != null) {
+      return widget.hasActiveSessionOverride!();
     }
     try {
       return FirebaseAuth.instance.currentUser != null;
@@ -27,6 +94,7 @@ class SplashScreen extends StatelessWidget {
   }
 
   void _handleStart(BuildContext context) {
+    if (_checkingSession) return;
     final Widget destination = _hasActiveSession()
         ? const LobbyScreen()
         : const LoginScreen();
@@ -93,10 +161,11 @@ class SplashScreen extends StatelessWidget {
             height: 60,
             hatch: NotebookHatchStyle.green,
             rotationDegrees: -1.0,
+            enabled: !_checkingSession,
             onTap: () => _handleStart(context),
             child: Center(
               child: Text(
-                'Start',
+                _checkingSession ? 'Loading...' : 'Start',
                 style: GoogleFonts.kalam(
                   fontSize: 26,
                   fontWeight: FontWeight.w800,

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../services/room_service.dart';
+import '../services/user_profile_service.dart';
 import '../utils/app_theme.dart';
 import '../widgets/notebook_stage.dart';
 import 'room_lobby_screen.dart';
@@ -68,7 +69,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
     }
 
     String playerName = PlayerSessionStore.playerName.value.trim();
-    if (playerName.isEmpty) {
+    if (!PlayerSessionStore.hasCustomName) {
       final entered = await showPlayerNameDialog(
         context,
         title: 'ENTER YOUR NAME',
@@ -81,6 +82,9 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
     setState(() => _isJoining = true);
     try {
       await _roomService.joinRoom(roomId: code, playerName: playerName);
+      try {
+        await UserProfileService().setActiveRoomId(code);
+      } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => RoomLobbyScreen(roomId: code)),

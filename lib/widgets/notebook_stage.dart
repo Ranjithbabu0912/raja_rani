@@ -1,29 +1,78 @@
 import 'dart:math' as math;
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../models/economy.dart';
+import '../models/user_profile.dart';
 import '../screens/login_screen.dart';
 import '../services/google_auth_helper.dart';
+import '../services/user_profile_service.dart';
+import '../services/wallet_service.dart';
 import '../utils/app_theme.dart';
 
-/// Shared player name & session profile store for the landscape UI.
+/// Thin in-memory cache of the active user's persisted profile (`users/{uid}`).
 class PlayerSessionStore {
+  static final ValueNotifier<String?> uid = ValueNotifier<String?>(null);
   static final ValueNotifier<String> playerName = ValueNotifier<String>('');
+  static final ValueNotifier<int> balance = ValueNotifier<int>(
+    kWelcomeBalance,
+  );
   static final ValueNotifier<String> coinsText = ValueNotifier<String>(
-    '100000',
+    '$kWelcomeBalance',
+  );
+  static final ValueNotifier<String?> activeRoomId = ValueNotifier<String?>(
+    null,
   );
 
   static bool get hasName => playerName.value.trim().isNotEmpty;
 
+  static bool get hasCustomName {
+    final trimmed = playerName.value.trim();
+    return trimmed.isNotEmpty && trimmed != 'Guest';
+  }
+
   static String get effectiveName {
     final trimmed = playerName.value.trim();
-    return trimmed.isEmpty ? 'Player' : trimmed;
+    return trimmed.isEmpty ? 'Guest' : trimmed;
   }
 
   static void setPlayerName(String name) {
     playerName.value = name.trim();
+  }
+
+  static void setBalance(int value) {
+    balance.value = value;
+    coinsText.value = '$value';
+  }
+
+  static void setActiveRoomId(String? roomId) {
+    activeRoomId.value = roomId;
+  }
+
+  static void updateFromProfile(UserProfile profile) {
+    if (uid.value != profile.uid) uid.value = profile.uid;
+    if (playerName.value != profile.displayName) {
+      playerName.value = profile.displayName;
+    }
+    if (balance.value != profile.balance) {
+      balance.value = profile.balance;
+    }
+    final nextCoins = '${profile.balance}';
+    if (coinsText.value != nextCoins) coinsText.value = nextCoins;
+    if (activeRoomId.value != profile.activeRoomId) {
+      activeRoomId.value = profile.activeRoomId;
+    }
+  }
+
+  static void clear() {
+    uid.value = null;
+    playerName.value = '';
+    balance.value = kWelcomeBalance;
+    coinsText.value = '$kWelcomeBalance';
+    activeRoomId.value = null;
   }
 }
 
@@ -773,16 +822,19 @@ Future<T?> showNotebookStageDialog<T>({
 }
 
 /// Prompts the user to enter or update their player display name,
-/// and optionally allows signing out from the current session.
+/// and optionally allows signing out or dev top-up from Settings.
 Future<String?> showPlayerNameDialog(
   BuildContext context, {
   String title = 'YOUR NAME',
   String confirmLabel = 'SAVE NAME',
   bool showSignOut = false,
+  Future<void> Function(String)? onSaveName,
   Future<void> Function()? onSignOut,
+  Future<void> Function()? onDevTopUp,
 }) {
+  final current = PlayerSessionStore.playerName.value.trim();
   final controller = TextEditingController(
-    text: PlayerSessionStore.playerName.value,
+    text: current == 'Guest' && !showSignOut ? '' : current,
   );
   return showNotebookStageDialog<String>(
     context: context,
@@ -790,59 +842,86 @@ Future<String?> showPlayerNameDialog(
       children: [
         Positioned(
           left: 232,
-          top: showSignOut ? 68 : 90,
+          top: showSignOut ? 64 : 90,
           width: 380,
-          height: showSignOut ? 254 : 210,
+          height: showSignOut ? 262 : 210,
           child: NotebookCard(
             backgroundColor: AppColors.cardWhite,
             shadowOffset: const Offset(4, 6),
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
                   title,
                   style: GoogleFonts.kalam(
-                    fontSize: 24,
+                    fontSize: 23,
                     fontWeight: FontWeight.w800,
                     color: AppColors.inkNavy,
                   ),
                 ),
-                Container(
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: AppColors.notebookPaper,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppColors.inkNavy, width: 2.2),
-                  ),
-                  alignment: Alignment.center,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: TextField(
-                    controller: controller,
-                    autofocus: true,
-                    textAlign: TextAlign.center,
-                    maxLength: 16,
-                    style: GoogleFonts.caveat(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.inkNavy,
-                    ),
-                    decoration: InputDecoration(
-                      border: InputBorder.none,
-                      counterText: '',
-                      hintText: 'Enter your name...',
-                      hintStyle: GoogleFonts.caveat(
-                        fontSize: 20,
-                        color: AppColors.captionGrey,
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (showSignOut)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          'Change name',
+                          style: GoogleFonts.caveat(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.captionGrey,
+                            height: 1.0,
+                          ),
+                        ),
+                      ),
+                    Container(
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: AppColors.notebookPaper,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: AppColors.inkNavy,
+                          width: 2.2,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: TextField(
+                        controller: controller,
+                        autofocus: !showSignOut,
+                        textAlign: TextAlign.center,
+                        maxLength: 16,
+                        style: GoogleFonts.caveat(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.inkNavy,
+                        ),
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          counterText: '',
+                          hintText: 'Enter your name...',
+                          hintStyle: GoogleFonts.caveat(
+                            fontSize: 20,
+                            color: AppColors.captionGrey,
+                          ),
+                        ),
+                        onSubmitted: (val) async {
+                          final trimmed = val.trim();
+                          if (trimmed.isEmpty) return;
+                          PlayerSessionStore.setPlayerName(trimmed);
+                          try {
+                            await (onSaveName ??
+                                (n) => UserProfileService().updateDisplayName(
+                                  n,
+                                ))(trimmed);
+                          } catch (_) {}
+                          if (ctx.mounted) Navigator.of(ctx).pop(trimmed);
+                        },
                       ),
                     ),
-                    onSubmitted: (val) {
-                      final trimmed = val.trim();
-                      if (trimmed.isEmpty) return;
-                      PlayerSessionStore.setPlayerName(trimmed);
-                      Navigator.of(ctx).pop(trimmed);
-                    },
-                  ),
+                  ],
                 ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -868,11 +947,17 @@ Future<String?> showPlayerNameDialog(
                       width: 150,
                       height: 44,
                       hatch: NotebookHatchStyle.green,
-                      onTap: () {
+                      onTap: () async {
                         final trimmed = controller.text.trim();
                         if (trimmed.isEmpty) return;
                         PlayerSessionStore.setPlayerName(trimmed);
-                        Navigator.of(ctx).pop(trimmed);
+                        try {
+                          await (onSaveName ??
+                              (n) => UserProfileService().updateDisplayName(n))(
+                            trimmed,
+                          );
+                        } catch (_) {}
+                        if (ctx.mounted) Navigator.of(ctx).pop(trimmed);
                       },
                       child: Center(
                         child: Text(
@@ -888,34 +973,84 @@ Future<String?> showPlayerNameDialog(
                   ],
                 ),
                 if (showSignOut)
-                  NotebookCard(
-                    width: 132,
-                    height: 44,
-                    backgroundColor: AppColors.cardWhite,
-                    borderColor: AppColors.warningRed,
-                    borderWidth: 2.0,
-                    shadowOffset: const Offset(2, 2),
-                    onTap: () async {
-                      final navigator = Navigator.of(context);
-                      Navigator.of(ctx).pop();
-                      PlayerSessionStore.setPlayerName('');
-                      await (onSignOut ?? GoogleAuthHelper.signOut)();
-                      if (!navigator.mounted) return;
-                      navigator.pushAndRemoveUntil(
-                        MaterialPageRoute(builder: (_) => const LoginScreen()),
-                        (route) => false,
-                      );
-                    },
-                    child: Center(
-                      child: Text(
-                        'Sign out',
-                        style: GoogleFonts.kalam(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.warningRed,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      NotebookCard(
+                        width: 124,
+                        height: 44,
+                        backgroundColor: AppColors.cardWhite,
+                        borderColor: AppColors.warningRed,
+                        borderWidth: 2.0,
+                        shadowOffset: const Offset(2, 2),
+                        onTap: () async {
+                          final navigator = Navigator.of(context);
+                          Navigator.of(ctx).pop();
+                          PlayerSessionStore.clear();
+                          await (onSignOut ?? GoogleAuthHelper.signOut)();
+                          if (!navigator.mounted) return;
+                          navigator.pushAndRemoveUntil(
+                            MaterialPageRoute(
+                              builder: (_) => const LoginScreen(),
+                            ),
+                            (route) => false,
+                          );
+                        },
+                        child: Center(
+                          child: Text(
+                            'Sign out',
+                            style: GoogleFonts.kalam(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.warningRed,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                      if (kDebugMode) ...[
+                        const SizedBox(width: 10),
+                        NotebookCard(
+                          width: 156,
+                          height: 44,
+                          hatch: NotebookHatchStyle.yellow,
+                          borderColor: AppColors.warningRed,
+                          borderWidth: 2.0,
+                          shadowOffset: const Offset(2, 2),
+                          onTap: () async {
+                            try {
+                              await (onDevTopUp ??
+                                  () => FirestoreWalletService().devTopUp(
+                                    amount: 10000,
+                                  ))();
+                              if (context.mounted) {
+                                showNotebookSnackBar(
+                                  context,
+                                  'DEV: Added +10000 pts!',
+                                );
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                showNotebookSnackBar(
+                                  context,
+                                  e.toString().replaceFirst('Exception: ', ''),
+                                  isError: true,
+                                );
+                              }
+                            }
+                          },
+                          child: Center(
+                            child: Text(
+                              'DEV: +10000 PTS',
+                              style: GoogleFonts.kalam(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w900,
+                                color: AppColors.warningRed,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
               ],
             ),
@@ -930,24 +1065,54 @@ Future<String?> showPlayerNameDialog(
 class TopBar extends StatelessWidget {
   final String? coinsText;
   final String? playerName;
+  final Stream<UserProfile?>? profileStream;
+  final Stream<List<LedgerEntry>>? ledgerStream;
   final VoidCallback? onBack;
   final VoidCallback? onSettingsTap;
   final VoidCallback? onBellTap;
   final VoidCallback? onHelpTap;
+  final Future<void> Function(String)? onSaveName;
   final Future<void> Function()? onSignOut;
+  final Future<void> Function()? onDevTopUp;
   final bool showBellDot;
 
   const TopBar({
     super.key,
     this.coinsText,
     this.playerName,
+    this.profileStream,
+    this.ledgerStream,
     this.onBack,
     this.onSettingsTap,
     this.onBellTap,
     this.onHelpTap,
+    this.onSaveName,
     this.onSignOut,
+    this.onDevTopUp,
     this.showBellDot = true,
   });
+
+  Stream<UserProfile?>? _resolveProfileStream() {
+    if (profileStream != null) return profileStream;
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null || uid.isEmpty) return null;
+      return UserProfileService().streamProfile(uid);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Stream<List<LedgerEntry>>? _resolveLedgerStream() {
+    if (ledgerStream != null) return ledgerStream;
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null || uid.isEmpty) return null;
+      return UserProfileService().streamLedger(uid, limit: 20);
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -956,137 +1121,162 @@ class TopBar extends StatelessWidget {
       top: 6,
       right: 14,
       height: 48,
-      child: ValueListenableBuilder<String>(
-        valueListenable: PlayerSessionStore.playerName,
-        builder: (context, storedName, _) {
-          final String displayName =
-              (playerName != null && playerName!.trim().isNotEmpty)
-              ? playerName!.trim()
-              : (storedName.isNotEmpty ? storedName : 'Player');
-          final String initial = displayName.characters.first.toUpperCase();
-          final String coins = coinsText ?? PlayerSessionStore.coinsText.value;
+      child: StreamBuilder<UserProfile?>(
+        stream: _resolveProfileStream(),
+        builder: (context, profileSnapshot) {
+          final liveProfile = profileSnapshot.data;
+          if (liveProfile != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              PlayerSessionStore.updateFromProfile(liveProfile);
+            });
+          }
 
-          return Row(
-            children: [
-              if (onBack != null) ...[
-                NotebookIconButton(
-                  icon: NotebookIconType.back,
-                  tooltip: 'Back',
-                  onTap: onBack!,
-                ),
-                const SizedBox(width: 8),
-              ],
-              Semantics(
-                button: true,
-                label: 'Player profile: $displayName',
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    onTap: () => _openSettings(context),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: AppColors.hatchYellowDark,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppColors.inkNavy,
-                          width: 2.5,
+          return ValueListenableBuilder<String>(
+            valueListenable: PlayerSessionStore.playerName,
+            builder: (context, storedName, _) {
+              return ValueListenableBuilder<int>(
+                valueListenable: PlayerSessionStore.balance,
+                builder: (context, storedBalance, _) {
+                  final String displayName =
+                      (liveProfile?.displayName.trim().isNotEmpty == true)
+                      ? liveProfile!.displayName.trim()
+                      : ((playerName != null && playerName!.trim().isNotEmpty)
+                            ? playerName!.trim()
+                            : (storedName.isNotEmpty ? storedName : 'Player'));
+                  final String initial =
+                      displayName.characters.first.toUpperCase();
+                  final String coins =
+                      coinsText ?? '${liveProfile?.balance ?? storedBalance}';
+
+                  return Row(
+                    children: [
+                      if (onBack != null) ...[
+                        NotebookIconButton(
+                          icon: NotebookIconType.back,
+                          tooltip: 'Back',
+                          onTap: onBack!,
                         ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: AppColors.navyShadow15,
-                            blurRadius: 0,
-                            offset: Offset(2, 3),
-                          ),
-                        ],
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        initial,
-                        style: GoogleFonts.kalam(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.inkNavy,
-                          height: 1.0,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              NotebookCard(
-                height: 36,
-                hatch: NotebookHatchStyle.yellow,
-                borderRadius: BorderRadius.circular(18),
-                shadowOffset: const Offset(2, 3),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Center(
-                  child: Text(
-                    '★ $coins',
-                    style: GoogleFonts.kalam(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.inkNavy,
-                      height: 1.1,
-                    ),
-                  ),
-                ),
-              ),
-              const Spacer(),
-              if (kDebugMode) ...[
-                ValueListenableBuilder<bool>(
-                  valueListenable: DevModeStore.enabled,
-                  builder: (context, isDevOn, _) {
-                    return NotebookCard(
-                      height: 44,
-                      hatch: isDevOn
-                          ? NotebookHatchStyle.yellow
-                          : NotebookHatchStyle.none,
-                      borderColor: isDevOn
-                          ? AppColors.warningRed
-                          : AppColors.inkNavy,
-                      shadowOffset: const Offset(2, 3),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      onTap: DevModeStore.toggle,
-                      child: Center(
-                        child: Text(
-                          isDevOn ? 'DEV: ON' : 'DEV: OFF',
-                          style: GoogleFonts.kalam(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w900,
-                            color: isDevOn
-                                ? AppColors.warningRed
-                                : AppColors.captionGrey,
-                            height: 1.0,
+                        const SizedBox(width: 8),
+                      ],
+                      Semantics(
+                        button: true,
+                        label: 'Player profile: $displayName',
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            onTap: () => _openSettings(context),
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: AppColors.hatchYellowDark,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: AppColors.inkNavy,
+                                  width: 2.5,
+                                ),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: AppColors.navyShadow15,
+                                    blurRadius: 0,
+                                    offset: Offset(2, 3),
+                                  ),
+                                ],
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                initial,
+                                style: GoogleFonts.kalam(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.inkNavy,
+                                  height: 1.0,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    );
-                  },
-                ),
-                const SizedBox(width: 8),
-              ],
-              NotebookIconButton(
-                icon: NotebookIconType.settings,
-                tooltip: 'Settings',
-                onTap: onSettingsTap ?? () => _openSettings(context),
-              ),
-              const SizedBox(width: 8),
-              NotebookIconButton(
-                icon: NotebookIconType.bell,
-                showRedDot: showBellDot,
-                tooltip: 'Notifications',
-                onTap: onBellTap ?? () => _openNotifications(context),
-              ),
-              const SizedBox(width: 8),
-              NotebookIconButton(
-                icon: NotebookIconType.help,
-                tooltip: 'How to play',
-                onTap: onHelpTap ?? () => _openHelp(context),
-              ),
-            ],
+                      const SizedBox(width: 10),
+                      NotebookCard(
+                        height: 44,
+                        hatch: NotebookHatchStyle.yellow,
+                        borderRadius: BorderRadius.circular(20),
+                        shadowOffset: const Offset(2, 3),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        onTap: () => _openLedger(context, liveProfile),
+                        child: Center(
+                          child: Text(
+                            '★ $coins',
+                            style: GoogleFonts.kalam(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.inkNavy,
+                              height: 1.1,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (kDebugMode) ...[
+                        ValueListenableBuilder<bool>(
+                          valueListenable: DevModeStore.enabled,
+                          builder: (context, isDevOn, _) {
+                            return NotebookCard(
+                              height: 44,
+                              hatch: isDevOn
+                                  ? NotebookHatchStyle.yellow
+                                  : NotebookHatchStyle.none,
+                              borderColor: isDevOn
+                                  ? AppColors.warningRed
+                                  : AppColors.inkNavy,
+                              shadowOffset: const Offset(2, 3),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              onTap: DevModeStore.toggle,
+                              child: Center(
+                                child: Text(
+                                  isDevOn ? 'DEV: ON' : 'DEV: OFF',
+                                  style: GoogleFonts.kalam(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w900,
+                                    color: isDevOn
+                                        ? AppColors.warningRed
+                                        : AppColors.captionGrey,
+                                    height: 1.0,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      NotebookIconButton(
+                        icon: NotebookIconType.settings,
+                        tooltip: 'Settings',
+                        onTap: onSettingsTap ?? () => _openSettings(context),
+                      ),
+                      const SizedBox(width: 8),
+                      NotebookIconButton(
+                        icon: NotebookIconType.bell,
+                        showRedDot: showBellDot,
+                        tooltip: 'Notifications',
+                        onTap:
+                            onBellTap ?? () => _openNotifications(context),
+                      ),
+                      const SizedBox(width: 8),
+                      NotebookIconButton(
+                        icon: NotebookIconType.help,
+                        tooltip: 'How to play',
+                        onTap: onHelpTap ?? () => _openHelp(context),
+                      ),
+                    ],
+                  );
+                },
+              );
+            },
           );
         },
       ),
@@ -1099,7 +1289,201 @@ class TopBar extends StatelessWidget {
       title: 'PLAYER SETTINGS',
       confirmLabel: 'SAVE',
       showSignOut: true,
+      onSaveName: onSaveName,
       onSignOut: onSignOut,
+      onDevTopUp: onDevTopUp,
+    );
+  }
+
+  String _formatLedgerTime(DateTime? dt) {
+    if (dt == null) return 'now';
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '${dt.day}/${dt.month} $hh:$mm';
+  }
+
+  void _openLedger(BuildContext context, UserProfile? liveProfile) {
+    showNotebookStageDialog<void>(
+      context: context,
+      builder: (ctx) => Stack(
+        children: [
+          Positioned(
+            left: 142,
+            top: 44,
+            width: 560,
+            height: 302,
+            child: NotebookCard(
+              backgroundColor: AppColors.cardWhite,
+              shadowOffset: const Offset(4, 6),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'POINTS WALLET LEDGER',
+                          style: GoogleFonts.kalam(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.inkNavy,
+                          ),
+                        ),
+                      ),
+                      NotebookIconButton(
+                        icon: NotebookIconType.close,
+                        onTap: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  if (liveProfile != null) ...[
+                    const SizedBox(height: 6),
+                    NotebookCard(
+                      hatch: NotebookHatchStyle.yellow,
+                      borderWidth: 1.8,
+                      shadowOffset: const Offset(2, 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          Text(
+                            'Bal: ${liveProfile.balance}',
+                            style: GoogleFonts.kalam(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.inkNavy,
+                            ),
+                          ),
+                          Text(
+                            'Games: ${liveProfile.gamesPlayed}',
+                            style: GoogleFonts.kalam(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.inkNavy,
+                            ),
+                          ),
+                          Text(
+                            'Wins: ${liveProfile.wins}',
+                            style: GoogleFonts.kalam(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.penGreen,
+                            ),
+                          ),
+                          Text(
+                            'Net: ${liveProfile.netPoints >= 0 ? '+${liveProfile.netPoints}' : '${liveProfile.netPoints}'}',
+                            style: GoogleFonts.kalam(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: liveProfile.netPoints >= 0
+                                  ? AppColors.penGreen
+                                  : AppColors.warningRed,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: StreamBuilder<List<LedgerEntry>>(
+                      stream: _resolveLedgerStream(),
+                      builder: (context, snapshot) {
+                        final entries = snapshot.data ?? const <LedgerEntry>[];
+                        if (entries.isEmpty) {
+                          return Center(
+                            child: Text(
+                              'No wallet transactions yet.',
+                              style: GoogleFonts.caveat(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.captionGrey,
+                              ),
+                            ),
+                          );
+                        }
+                        return ListView.separated(
+                          padding: EdgeInsets.zero,
+                          itemCount: entries.length,
+                          separatorBuilder: (context, index) => const Divider(
+                            height: 1,
+                            color: AppColors.notebookLine,
+                          ),
+                          itemBuilder: (context, index) {
+                            final item = entries[index];
+                            final bool positive = item.amount >= 0;
+                            final String amountStr = positive
+                                ? '+${item.amount}'
+                                : '${item.amount}';
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 5,
+                                horizontal: 4,
+                              ),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 110,
+                                    child: Text(
+                                      item.type.toUpperCase(),
+                                      style: GoogleFonts.kalam(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.inkNavy,
+                                      ),
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: 96,
+                                    child: Text(
+                                      amountStr,
+                                      style: GoogleFonts.kalam(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w900,
+                                        color: positive
+                                            ? AppColors.penGreen
+                                            : AppColors.warningRed,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      item.roomId ?? '—',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.patrickHand(
+                                        fontSize: 13,
+                                        color: AppColors.captionGrey,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    _formatLedgerTime(item.createdAt),
+                                    style: GoogleFonts.caveat(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.captionGrey,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

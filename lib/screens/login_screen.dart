@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../services/google_auth_helper.dart';
+import '../services/user_profile_service.dart';
 import '../utils/app_theme.dart';
 import '../widgets/notebook_stage.dart';
 import 'lobby_screen.dart';
@@ -179,7 +180,15 @@ class _LoginScreenState extends State<LoginScreen>
         rawDisplayName = await _signInWithGoogleMobile();
       }
 
-      if (!PlayerSessionStore.hasName && rawDisplayName != null) {
+      if (widget.onGoogleSignIn == null) {
+        final profile = await UserProfileService().ensureProfile(
+          preferredDisplayName: rawDisplayName,
+          isGuest: false,
+        );
+        if (profile != null) {
+          PlayerSessionStore.updateFromProfile(profile);
+        }
+      } else if (!PlayerSessionStore.hasCustomName && rawDisplayName != null) {
         final trimmed = rawDisplayName.trim();
         if (trimmed.isNotEmpty) {
           PlayerSessionStore.setPlayerName(trimmed);
@@ -222,6 +231,10 @@ class _LoginScreenState extends State<LoginScreen>
         await widget.onGuestSignIn!();
       } else {
         await FirebaseAuth.instance.signInAnonymously();
+        final profile = await UserProfileService().ensureProfile(isGuest: true);
+        if (profile != null) {
+          PlayerSessionStore.updateFromProfile(profile);
+        }
       }
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
