@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
@@ -480,9 +482,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Continue with Google'));
-      await tester.pump();
-      expect(find.text('Google sign-in coming soon'), findsOneWidget);
+      expect(find.text('Continue with Google'), findsOneWidget);
 
       await tester.tap(find.text('Play as guest'));
       await tester.pumpAndSettle();
@@ -652,6 +652,82 @@ void main() {
       await tester.tap(find.text('DEV: OFF'));
       await tester.pump();
       expect(find.text('DEV: ON'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'Continue with Google button shows loading state, blocks double tap, sets default name, and navigates Home',
+      (tester) async {
+        PlayerSessionStore.setPlayerName('');
+        final completer = Completer<String?>();
+        int invocations = 0;
+
+        await _pumpAtSize(
+          tester,
+          const Size(844, 390),
+          LoginScreen(
+            onGuestSignIn: () async {},
+            onGoogleSignIn: () {
+              invocations++;
+              return completer.future;
+            },
+          ),
+        );
+
+        expect(find.text('Continue with Google'), findsOneWidget);
+        await tester.tap(find.text('Continue with Google'));
+        await tester.pump();
+
+        expect(invocations, 1);
+        expect(find.text('Signing in...'), findsOneWidget);
+
+        // Double tap while signing in should be ignored
+        await tester.tap(find.text('Signing in...'));
+        await tester.pump();
+        expect(invocations, 1);
+
+        completer.complete('Kavya');
+        await tester.pumpAndSettle();
+
+        expect(PlayerSessionStore.playerName.value, 'Kavya');
+        expect(find.text('Custom game'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        PlayerSessionStore.setPlayerName('');
+      },
+    );
+
+    testWidgets('TopBar Settings dialog includes Sign out and returns to Login', (
+      tester,
+    ) async {
+      PlayerSessionStore.setPlayerName('Arjun');
+      bool signedOut = false;
+
+      await _pumpAtSize(
+        tester,
+        const Size(844, 390),
+        NotebookStage(
+          children: [
+            TopBar(
+              onSignOut: () async {
+                signedOut = true;
+              },
+            ),
+          ],
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('PLAYER SETTINGS'), findsOneWidget);
+      expect(find.text('Sign out'), findsOneWidget);
+
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+
+      expect(signedOut, isTrue);
+      expect(PlayerSessionStore.playerName.value, '');
+      expect(find.text('Continue with Google'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

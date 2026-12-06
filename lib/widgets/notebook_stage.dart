@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../screens/login_screen.dart';
+import '../services/google_auth_helper.dart';
 import '../utils/app_theme.dart';
 
 /// Shared player name & session profile store for the landscape UI.
@@ -770,11 +772,14 @@ Future<T?> showNotebookStageDialog<T>({
   );
 }
 
-/// Prompts the user to enter or update their player display name.
+/// Prompts the user to enter or update their player display name,
+/// and optionally allows signing out from the current session.
 Future<String?> showPlayerNameDialog(
   BuildContext context, {
   String title = 'YOUR NAME',
   String confirmLabel = 'SAVE NAME',
+  bool showSignOut = false,
+  Future<void> Function()? onSignOut,
 }) {
   final controller = TextEditingController(
     text: PlayerSessionStore.playerName.value,
@@ -785,13 +790,13 @@ Future<String?> showPlayerNameDialog(
       children: [
         Positioned(
           left: 232,
-          top: 90,
+          top: showSignOut ? 68 : 90,
           width: 380,
-          height: 210,
+          height: showSignOut ? 254 : 210,
           child: NotebookCard(
             backgroundColor: AppColors.cardWhite,
             shadowOffset: const Offset(4, 6),
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -804,7 +809,7 @@ Future<String?> showPlayerNameDialog(
                   ),
                 ),
                 Container(
-                  height: 50,
+                  height: 48,
                   decoration: BoxDecoration(
                     color: AppColors.notebookPaper,
                     borderRadius: BorderRadius.circular(14),
@@ -882,6 +887,36 @@ Future<String?> showPlayerNameDialog(
                     ),
                   ],
                 ),
+                if (showSignOut)
+                  NotebookCard(
+                    width: 132,
+                    height: 44,
+                    backgroundColor: AppColors.cardWhite,
+                    borderColor: AppColors.warningRed,
+                    borderWidth: 2.0,
+                    shadowOffset: const Offset(2, 2),
+                    onTap: () async {
+                      final navigator = Navigator.of(context);
+                      Navigator.of(ctx).pop();
+                      PlayerSessionStore.setPlayerName('');
+                      await (onSignOut ?? GoogleAuthHelper.signOut)();
+                      if (!navigator.mounted) return;
+                      navigator.pushAndRemoveUntil(
+                        MaterialPageRoute(builder: (_) => const LoginScreen()),
+                        (route) => false,
+                      );
+                    },
+                    child: Center(
+                      child: Text(
+                        'Sign out',
+                        style: GoogleFonts.kalam(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.warningRed,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -899,6 +934,7 @@ class TopBar extends StatelessWidget {
   final VoidCallback? onSettingsTap;
   final VoidCallback? onBellTap;
   final VoidCallback? onHelpTap;
+  final Future<void> Function()? onSignOut;
   final bool showBellDot;
 
   const TopBar({
@@ -909,6 +945,7 @@ class TopBar extends StatelessWidget {
     this.onSettingsTap,
     this.onBellTap,
     this.onHelpTap,
+    this.onSignOut,
     this.showBellDot = true,
   });
 
@@ -1061,6 +1098,8 @@ class TopBar extends StatelessWidget {
       context,
       title: 'PLAYER SETTINGS',
       confirmLabel: 'SAVE',
+      showSignOut: true,
+      onSignOut: onSignOut,
     );
   }
 
