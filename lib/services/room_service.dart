@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
+import '../models/economy.dart';
 import '../models/game_role.dart';
 import 'role_service.dart';
 
@@ -40,6 +41,8 @@ class RoomService {
       'round': 1,
       'currentRound': 1,
       'roundsTotal': roundsTotal,
+      'entryFee': kEntryFee,
+      'pot': kPot,
       'createdAt': Timestamp.now(),
     });
 
@@ -50,6 +53,8 @@ class RoomService {
       'roundScore': 0,
       'score': 0,
       'isReady': false,
+      'paid': false,
+      'paymentSeq': 0,
       'joinedAt': Timestamp.now(),
       'isConnected': true,
     });
@@ -114,6 +119,8 @@ class RoomService {
       'roundScore': 0,
       'score': 0,
       'isReady': false,
+      'paid': false,
+      'paymentSeq': 0,
       'joinedAt': Timestamp.now(),
       'isConnected': true,
     });
@@ -174,6 +181,8 @@ class RoomService {
         'roundScore': 0,
         'score': 0,
         'isReady': true,
+        'paid': true,
+        'paymentSeq': 0,
         'joinedAt': Timestamp.now(),
         'isConnected': true,
       });
@@ -229,6 +238,18 @@ class RoomService {
 
     if (!allReady) {
       throw Exception('All players must be ready.');
+    }
+
+    final allPaid = players.every((player) {
+      final data = player.data();
+      if (kDebugMode && player.id.startsWith('sample_')) {
+        return true;
+      }
+      return data['paid'] == true;
+    });
+
+    if (!allPaid) {
+      throw Exception('All players must pay the entry fee before starting.');
     }
 
     // Generate random secret roles for Cards 1..6
@@ -782,6 +803,23 @@ class RoomService {
 
           if (isFinalRound) {
             roomUpdates['gameCompletedAt'] = timestamp;
+            final scoreEntries = <PlayerScore>[];
+            for (int i = 0; i < roundPlayersSnapshot.length; i++) {
+              final p = roundPlayersSnapshot[i];
+              scoreEntries.add(
+                PlayerScore(
+                  playerId: p['playerId'].toString(),
+                  totalScore: (p['overallScore'] as num?)?.toInt() ?? 0,
+                  joinedAtOrder: i,
+                ),
+              );
+            }
+            final settlementResult = computeSettlement(scoreEntries);
+            roomUpdates['settlement'] = <String, dynamic>{
+              'computedAt': timestamp,
+              'ranks': settlementResult.ranks.map((r) => r.toMap()).toList(),
+              'payouts': settlementResult.payouts,
+            };
           }
 
           transaction.update(roomRef, roomUpdates);
