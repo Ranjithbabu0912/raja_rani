@@ -131,6 +131,7 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
     setState(() => _isAddingSamples = true);
     try {
       await _roomService.addSamplePlayers(roomId: widget.roomId);
+      await _roomService.toggleReady(roomId: widget.roomId, isReady: true);
     } catch (e) {
       if (!mounted) return;
       showNotebookSnackBar(
@@ -290,21 +291,6 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
             }
 
             return NotebookStage(
-              floatingDebugChip: kDebugMode
-                  ? FloatingDebugChip(
-                      child: Center(
-                        widthFactor: 1.0,
-                        child: Text(
-                          'DEBUG · ${playerDocs.length}/6 PLAYERS',
-                          style: GoogleFonts.kalam(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.cardWhite,
-                          ),
-                        ),
-                      ),
-                    )
-                  : null,
               children: [
                 TopBar(onBack: () => Navigator.of(context).pop()),
                 TableLayout(
@@ -454,28 +440,58 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                   ),
                   seatWidgets: seatWidgets,
                 ),
-                if (kDebugMode && playerDocs.length < 6)
+                if (kDebugMode)
                   Positioned(
                     left: 56,
                     bottom: 10,
-                    child: NotebookCard(
-                      width: 210,
-                      height: 44,
-                      backgroundColor: AppColors.cardWhite,
-                      borderColor: AppColors.warningRed,
-                      onTap: _isAddingSamples ? null : _addSamplePlayers,
-                      child: Center(
-                        child: Text(
-                          _isAddingSamples
-                              ? 'ADDING SAMPLES...'
-                              : 'DEV: ADD 5 SAMPLE PLAYERS',
-                          style: GoogleFonts.kalam(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.warningRed,
-                          ),
-                        ),
-                      ),
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: DevModeStore.enabled,
+                      builder: (context, isDevOn, _) {
+                        if (!isDevOn) return const SizedBox.shrink();
+                        if (playerDocs.length < 6) {
+                          return NotebookCard(
+                            width: 210,
+                            height: 44,
+                            backgroundColor: AppColors.cardWhite,
+                            borderColor: AppColors.warningRed,
+                            onTap: _isAddingSamples ? null : _addSamplePlayers,
+                            child: Center(
+                              child: Text(
+                                _isAddingSamples
+                                    ? 'ADDING SAMPLES...'
+                                    : 'DEV: ADD 5 SAMPLE PLAYERS',
+                                style: GoogleFonts.kalam(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.warningRed,
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                        if (isHost && !myReady) {
+                          return NotebookCard(
+                            width: 170,
+                            height: 44,
+                            backgroundColor: AppColors.cardWhite,
+                            borderColor: AppColors.warningRed,
+                            onTap: _isTogglingReady
+                                ? null
+                                : () => _toggleReady(false),
+                            child: Center(
+                              child: Text(
+                                'DEV: MARK HOST READY',
+                                style: GoogleFonts.kalam(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.warningRed,
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                        return const SizedBox.shrink();
+                      },
                     ),
                   ),
               ],

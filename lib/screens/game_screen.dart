@@ -37,11 +37,34 @@ class GameScreen extends StatefulWidget {
 
 class _GameScreenState extends State<GameScreen> {
   RoomService? _lazyRoomService;
-  bool _isDevTestMode = kDebugMode;
+  bool _isDevTestMode = DevModeStore.isActive;
   String? _selectedPlayerId;
   bool _isGuessing = false;
   bool _isStartingNextRound = false;
   bool _isCreatingPlayAgain = false;
+  bool _isAutoPicking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    DevModeStore.enabled.addListener(_handleDevModeChanged);
+  }
+
+  @override
+  void dispose() {
+    DevModeStore.enabled.removeListener(_handleDevModeChanged);
+    super.dispose();
+  }
+
+  void _handleDevModeChanged() {
+    if (!mounted) return;
+    setState(() {
+      _isDevTestMode = DevModeStore.isActive;
+      if (!_isDevTestMode) {
+        _selectedPlayerId = _authUserId;
+      }
+    });
+  }
 
   RoomService get _roomService =>
       widget.roomService ?? (_lazyRoomService ??= RoomService());
@@ -123,88 +146,145 @@ class _GameScreenState extends State<GameScreen> {
     return false;
   }
 
-  Widget? _buildDebugChip(
+  Future<void> _autoPickRemaining(
+    Map<String, dynamic> roomData,
     List<QueryDocumentSnapshot<Map<String, dynamic>>> playerDocs,
-    String activePlayerId,
-  ) {
-    if (!kDebugMode) return null;
+  ) async {
+    if (!kDebugMode || !_isDevTestMode || _isAutoPicking) return;
+    setState(() => _isAutoPicking = true);
+    try {
+      final rawSelections = roomData['cardSelections'];
+      final selections = rawSelections is Map
+          ? Map<String, dynamic>.from(rawSelections)
+          : <String, dynamic>{};
+
+      final takenCardIndices = <int>{};
+      final pickedPlayers = <String>{};
+      for (final entry in selections.entries) {
+        final idx = int.tryParse(entry.key.toString());
+        if (idx != null) takenCardIndices.add(idx);
+        final val = entry.value;
+        if (val is String) {
+          pickedPlayers.add(val);
+        } else if (val is Map && val['playerId'] != null) {
+          pickedPlayers.add(val['playerId'].toString());
+        }
+      }
+
+      final availableCards = [
+        for (int c = 1; c <= 6; c++)
+          if (!takenCardIndices.contains(c)) c,
+      ];
+
+      int cardCursor = 0;
+      for (final doc in playerDocs) {
+        if (pickedPlayers.contains(doc.id)) continue;
+        if (cardCursor >= availableCards.length) break;
+        await _roomService.selectRoleCard(
+          roomId: widget.roomId,
+          playerId: doc.id,
+          cardIndex: availableCards[cardCursor],
+        );
+        cardCursor++;
+      }
+    } catch (e) {
+      if (!mounted) return;
+      showNotebookSnackBar(
+        context,
+        e.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _isAutoPicking = false);
+    }
+  }
+
+  Widget? _buildDebugChip(
+    Map<String, dynamic> roomData,
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> playerDocs,
+    String activePlayerId, {
+    bool isRoleSelection = false,
+    bool isScoreBoard = false,
+  }) {
+    if (!kDebugMode || !_isDevTestMode || isScoreBoard) return null;
+    if (playerDocs.isEmpty && !isRoleSelection) return null;
+
     return FloatingDebugChip(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          GestureDetector(
-            onTap: () {
-              setState(() {
-                _isDevTestMode = !_isDevTestMode;
-                if (!_isDevTestMode) {
-                  _selectedPlayerId = _authUserId;
-                }
-              });
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: _isDevTestMode
-                    ? AppColors.hatchYellowDark
-                    : AppColors.cardWhite,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                _isDevTestMode ? 'DEV: ON' : 'DEV: OFF',
-                style: GoogleFonts.kalam(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.inkNavy,
-                ),
-              ),
-            ),
-          ),
-          if (_isDevTestMode && playerDocs.isNotEmpty) ...[
-            const SizedBox(width: 8),
-            DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value:
-                    activePlayerId.isNotEmpty &&
-                        _findPlayerDoc(playerDocs, activePlayerId) != null
-                    ? activePlayerId
-                    : playerDocs.first.id,
-                dropdownColor: AppColors.cardWhite,
-                isDense: true,
-                iconEnabledColor: AppColors.cardWhite,
-                style: GoogleFonts.patrickHand(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.inkNavy,
-                ),
-                selectedItemBuilder: (context) => [
-                  for (final doc in playerDocs)
-                    Center(
-                      child: Text(
-                        (doc.data()['name'] as String?) ?? 'Player',
-                        style: GoogleFonts.patrickHand(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.cardWhite,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (playerDocs.isNotEmpty)
+              DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value:
+                      activePlayerId.isNotEmpty &&
+                          _findPlayerDoc(playerDocs, activePlayerId) != null
+                      ? activePlayerId
+                      : playerDocs.first.id,
+                  dropdownColor: AppColors.cardWhite,
+                  isDense: true,
+                  iconEnabledColor: AppColors.inkNavy,
+                  style: GoogleFonts.patrickHand(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.inkNavy,
+                  ),
+                  items: [
+                    for (final doc in playerDocs)
+                      DropdownMenuItem<String>(
+                        value: doc.id,
+                        child: Text(
+                          (doc.data()['name'] as String?) ?? 'Player',
+                          style: GoogleFonts.patrickHand(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.inkNavy,
+                          ),
                         ),
                       ),
-                    ),
-                ],
-                items: [
-                  for (final doc in playerDocs)
-                    DropdownMenuItem<String>(
-                      value: doc.id,
-                      child: Text((doc.data()['name'] as String?) ?? 'Player'),
-                    ),
-                ],
-                onChanged: (newId) {
-                  if (newId != null) {
-                    setState(() => _selectedPlayerId = newId);
-                  }
-                },
+                  ],
+                  onChanged: (newId) {
+                    if (newId != null) {
+                      setState(() => _selectedPlayerId = newId);
+                    }
+                  },
+                ),
               ),
-            ),
+            if (isRoleSelection) ...[
+              const SizedBox(width: 6),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: _isAutoPicking
+                      ? null
+                      : () => _autoPickRemaining(roomData, playerDocs),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.hatchGreenLight,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.inkNavy, width: 1.5),
+                    ),
+                    child: Text(
+                      _isAutoPicking ? 'PICKING...' : 'AUTO-PICK ALL',
+                      style: GoogleFonts.kalam(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.inkNavy,
+                        height: 1.1,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -444,7 +524,13 @@ class _GameScreenState extends State<GameScreen> {
             final String status =
                 (roomData['status'] as String?) ?? 'roleSelection';
             final String activePlayerId = _resolveActivePlayerId(playerDocs);
-            final debugChip = _buildDebugChip(playerDocs, activePlayerId);
+            final debugChip = _buildDebugChip(
+              roomData,
+              playerDocs,
+              activePlayerId,
+              isRoleSelection: status == 'roleSelection',
+              isScoreBoard: status == 'round_result' || status == 'completed',
+            );
 
             if (status == 'roleSelection') {
               return CardSelectionWidget(
@@ -590,6 +676,7 @@ class _GameScreenState extends State<GameScreen> {
 
     return NotebookStage(
       floatingDebugChip: debugChip,
+      debugChipAtBottomLeft: true,
       children: [
         TopBar(onBack: _handleBackToLobby),
         TableLayout(
@@ -706,36 +793,45 @@ class _GameScreenState extends State<GameScreen> {
 
     return NotebookStage(
       floatingDebugChip: debugChip,
+      debugChipAtBottomLeft: true,
       children: [
         TopBar(onBack: _handleBackToLobby),
         Positioned(
-          left: 222,
+          left: 262,
           top: 10,
-          width: 400,
+          width: 320,
           height: 62,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                isFinalScore ? '★ GOOD GAME!' : 'ROUND $currentRound COMPLETE',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.kalam(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w900,
-                  color: AppColors.inkNavy,
-                  height: 1.0,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  isFinalScore
+                      ? '★ GOOD GAME!'
+                      : 'ROUND $currentRound COMPLETE',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.kalam(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.inkNavy,
+                    height: 1.0,
+                  ),
                 ),
               ),
-              Text(
-                isFinalScore
-                    ? 'Here is the final score card:'
-                    : 'Round $currentRound of $roundsTotal standings:',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.caveat(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.captionGrey,
-                  height: 1.05,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  isFinalScore
+                      ? 'Here is the final score card:'
+                      : 'Round $currentRound of $roundsTotal standings:',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.caveat(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.captionGrey,
+                    height: 1.05,
+                  ),
                 ),
               ),
             ],

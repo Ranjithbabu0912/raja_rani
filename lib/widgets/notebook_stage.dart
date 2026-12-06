@@ -25,6 +25,18 @@ class PlayerSessionStore {
   }
 }
 
+/// Shared debug-only dev mode toggle state (`kDebugMode` only).
+class DevModeStore {
+  static final ValueNotifier<bool> enabled = ValueNotifier<bool>(kDebugMode);
+
+  static bool get isActive => kDebugMode && enabled.value;
+
+  static void toggle() {
+    if (!kDebugMode) return;
+    enabled.value = !enabled.value;
+  }
+}
+
 /// Hatched pencil-fill color styles defined by the notebook design tokens.
 enum NotebookHatchStyle { none, green, blue, yellow }
 
@@ -37,6 +49,7 @@ const double kNotebookStageHeight = 390.0;
 class NotebookStage extends StatelessWidget {
   final List<Widget> children;
   final Widget? floatingDebugChip;
+  final bool debugChipAtBottomLeft;
   final Widget? modalOverlay;
   final bool resizeToAvoidBottomInset;
 
@@ -44,6 +57,7 @@ class NotebookStage extends StatelessWidget {
     super.key,
     required this.children,
     this.floatingDebugChip,
+    this.debugChipAtBottomLeft = false,
     this.modalOverlay,
     this.resizeToAvoidBottomInset = false,
   });
@@ -79,12 +93,18 @@ class NotebookStage extends StatelessWidget {
                     ),
                     ...children,
                     if (kDebugMode && floatingDebugChip != null)
-                      Positioned(
-                        top: 6,
-                        left: 0,
-                        right: 0,
-                        child: Center(child: floatingDebugChip!),
-                      ),
+                      debugChipAtBottomLeft
+                          ? Positioned(
+                              left: 56,
+                              bottom: 10,
+                              child: floatingDebugChip!,
+                            )
+                          : Positioned(
+                              top: 8,
+                              left: 266,
+                              right: 256,
+                              child: Center(child: floatingDebugChip!),
+                            ),
                     if (modalOverlay != null) Positioned.fill(child: modalOverlay!),
                   ],
                 ),
@@ -978,6 +998,39 @@ class TopBar extends StatelessWidget {
                 ),
               ),
               const Spacer(),
+              if (kDebugMode) ...[
+                ValueListenableBuilder<bool>(
+                  valueListenable: DevModeStore.enabled,
+                  builder: (context, isDevOn, _) {
+                    return NotebookCard(
+                      height: 44,
+                      hatch: isDevOn
+                          ? NotebookHatchStyle.yellow
+                          : NotebookHatchStyle.none,
+                      borderColor: isDevOn
+                          ? AppColors.warningRed
+                          : AppColors.inkNavy,
+                      shadowOffset: const Offset(2, 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      onTap: DevModeStore.toggle,
+                      child: Center(
+                        child: Text(
+                          isDevOn ? 'DEV: ON' : 'DEV: OFF',
+                          style: GoogleFonts.kalam(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w900,
+                            color: isDevOn
+                                ? AppColors.warningRed
+                                : AppColors.captionGrey,
+                            height: 1.0,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(width: 8),
+              ],
               NotebookIconButton(
                 icon: NotebookIconType.settings,
                 tooltip: 'Settings',
@@ -1448,21 +1501,95 @@ class FloatingDebugChip extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!kDebugMode) return const SizedBox.shrink();
     return Container(
-      height: 30,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       decoration: BoxDecoration(
-        color: AppColors.warningRed.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: AppColors.inkNavy, width: 1.8),
+        color: AppColors.cardWhite,
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: AppColors.warningRed, width: 2.0),
         boxShadow: const [
           BoxShadow(
             color: AppColors.navyShadow15,
             blurRadius: 0,
-            offset: Offset(2, 2),
+            offset: Offset(2, 3),
           ),
         ],
       ),
       child: child,
+    );
+  }
+}
+
+/// Clickable `DEV: ON / OFF` pill shown ONLY when `kDebugMode` is true.
+class DevToggleChip extends StatelessWidget {
+  final String? suffix;
+  final Widget? trailing;
+
+  const DevToggleChip({super.key, this.suffix, this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!kDebugMode) return const SizedBox.shrink();
+    return ValueListenableBuilder<bool>(
+      valueListenable: DevModeStore.enabled,
+      builder: (context, isDevOn, _) {
+        return FloatingDebugChip(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: DevModeStore.toggle,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDevOn
+                          ? AppColors.hatchYellowDark
+                          : AppColors.deskBackdrop,
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(color: AppColors.inkNavy, width: 1.5),
+                    ),
+                    child: Text(
+                      isDevOn ? 'DEV: ON' : 'DEV: OFF',
+                      style: GoogleFonts.kalam(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                        color: isDevOn
+                            ? AppColors.warningRed
+                            : AppColors.captionGrey,
+                        height: 1.1,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (suffix != null && suffix!.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Text(
+                  suffix!,
+                  style: GoogleFonts.kalam(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.inkNavy,
+                    height: 1.1,
+                  ),
+                ),
+              ],
+              if (isDevOn && trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing!,
+              ],
+            ],
+          ),
+        ),
+        );
+      },
     );
   }
 }

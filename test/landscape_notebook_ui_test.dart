@@ -595,5 +595,64 @@ void main() {
       expect(find.text('THIRUDAN · 0 PTS'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('DevMode badge toggles DEV ON/OFF on Hub and RoomLobby', (
+      tester,
+    ) async {
+      final firestore = FakeFirebaseFirestore();
+      await firestore.collection('rooms').doc('DEV123').set({
+        'hostId': 'p1',
+        'status': 'waiting',
+        'roundsTotal': 3,
+      });
+      await firestore
+          .collection('rooms')
+          .doc('DEV123')
+          .collection('players')
+          .doc('p1')
+          .set({
+            'name': 'Arjun',
+            'isReady': false,
+            'joinedAt': Timestamp.now(),
+          });
+      final auth = MockFirebaseAuth(
+        signedIn: true,
+        mockUser: MockUser(uid: 'p1', displayName: 'Arjun'),
+      );
+      final service = RoomService(firestore: firestore, auth: auth);
+
+      await _pumpAtSize(
+        tester,
+        const Size(844, 390),
+        RoomLobbyScreen(
+          roomId: 'DEV123',
+          roomService: service,
+          currentUserIdOverride: 'p1',
+          roomStream: firestore.collection('rooms').doc('DEV123').snapshots(),
+          playersStream: firestore
+              .collection('rooms')
+              .doc('DEV123')
+              .collection('players')
+              .orderBy('joinedAt', descending: false)
+              .snapshots(),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('DEV: ON'), findsOneWidget);
+      expect(find.text('DEV: ADD 5 SAMPLE PLAYERS'), findsOneWidget);
+
+      await tester.tap(find.text('DEV: ON'));
+      await tester.pump();
+
+      expect(find.text('DEV: OFF'), findsOneWidget);
+      expect(find.text('DEV: ADD 5 SAMPLE PLAYERS'), findsNothing);
+
+      // Restore DEV: ON
+      await tester.tap(find.text('DEV: OFF'));
+      await tester.pump();
+      expect(find.text('DEV: ON'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
