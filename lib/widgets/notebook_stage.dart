@@ -1075,6 +1075,7 @@ class TopBar extends StatelessWidget {
   final Future<void> Function()? onSignOut;
   final Future<void> Function()? onDevTopUp;
   final bool showBellDot;
+  final bool flashLowBalance;
 
   const TopBar({
     super.key,
@@ -1090,6 +1091,7 @@ class TopBar extends StatelessWidget {
     this.onSignOut,
     this.onDevTopUp,
     this.showBellDot = true,
+    this.flashLowBalance = false,
   });
 
   Stream<UserProfile?>? _resolveProfileStream() {
@@ -1198,24 +1200,10 @@ class TopBar extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      NotebookCard(
-                        height: 44,
-                        hatch: NotebookHatchStyle.yellow,
-                        borderRadius: BorderRadius.circular(20),
-                        shadowOffset: const Offset(2, 3),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      _CoinBalanceBadge(
+                        coins: coins,
+                        flashLowBalance: flashLowBalance,
                         onTap: () => _openLedger(context, liveProfile),
-                        child: Center(
-                          child: Text(
-                            '★ $coins',
-                            style: GoogleFonts.kalam(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.inkNavy,
-                              height: 1.1,
-                            ),
-                          ),
-                        ),
                       ),
                       const Spacer(),
                       if (kDebugMode) ...[
@@ -2011,6 +1999,104 @@ class DevToggleChip extends StatelessWidget {
             ],
           ),
         ),
+        );
+      },
+    );
+  }
+}
+
+class _CoinBalanceBadge extends StatefulWidget {
+  final String coins;
+  final bool flashLowBalance;
+  final VoidCallback onTap;
+
+  const _CoinBalanceBadge({
+    required this.coins,
+    required this.flashLowBalance,
+    required this.onTap,
+  });
+
+  @override
+  State<_CoinBalanceBadge> createState() => _CoinBalanceBadgeState();
+}
+
+class _CoinBalanceBadgeState extends State<_CoinBalanceBadge>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _flashController;
+  int _cycles = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _flashController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
+    _flashController.addStatusListener((status) {
+      if (!widget.flashLowBalance || !mounted) return;
+      if (status == AnimationStatus.completed && _cycles < 3) {
+        _flashController.reverse();
+      } else if (status == AnimationStatus.dismissed && _cycles < 2) {
+        _cycles++;
+        _flashController.forward();
+      }
+    });
+    if (widget.flashLowBalance) {
+      _flashController.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _CoinBalanceBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.flashLowBalance && !oldWidget.flashLowBalance) {
+      _cycles = 0;
+      _flashController.forward(from: 0);
+    } else if (!widget.flashLowBalance && oldWidget.flashLowBalance) {
+      _flashController.stop();
+      _flashController.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _flashController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _flashController,
+      builder: (context, _) {
+        final bool flashHigh =
+            widget.flashLowBalance && _flashController.value > 0.45;
+        return NotebookCard(
+          height: 44,
+          hatch: flashHigh
+              ? NotebookHatchStyle.none
+              : NotebookHatchStyle.yellow,
+          backgroundColor: flashHigh ? const Color(0xFFFFD6D4) : null,
+          borderColor: widget.flashLowBalance
+              ? AppColors.warningRed
+              : AppColors.inkNavy,
+          borderRadius: BorderRadius.circular(20),
+          shadowOffset: const Offset(2, 3),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          onTap: widget.onTap,
+          child: Center(
+            child: Text(
+              '★ ${widget.coins}',
+              style: GoogleFonts.kalam(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: widget.flashLowBalance
+                    ? AppColors.warningRed
+                    : AppColors.inkNavy,
+                height: 1.1,
+              ),
+            ),
+          ),
         );
       },
     );

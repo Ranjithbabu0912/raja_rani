@@ -7,8 +7,12 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../components/card_selection_widget.dart';
+import '../models/economy.dart';
 import '../models/game_role.dart';
+import '../models/user_profile.dart';
 import '../services/room_service.dart';
+import '../services/user_profile_service.dart';
+import '../services/wallet_service.dart';
 import '../utils/app_theme.dart';
 import '../widgets/handdrawn_components.dart';
 import 'lobby_screen.dart';
@@ -18,16 +22,20 @@ import 'room_lobby_screen.dart';
 class GameScreen extends StatefulWidget {
   final String roomId;
   final RoomService? roomService;
+  final WalletService? walletService;
   final Stream<DocumentSnapshot<Map<String, dynamic>>>? roomStream;
   final Stream<QuerySnapshot<Map<String, dynamic>>>? playersStream;
+  final Stream<UserProfile?>? profileStream;
   final String? currentUserIdOverride;
 
   const GameScreen({
     super.key,
     required this.roomId,
     this.roomService,
+    this.walletService,
     this.roomStream,
     this.playersStream,
+    this.profileStream,
     this.currentUserIdOverride,
   });
 
@@ -37,12 +45,19 @@ class GameScreen extends StatefulWidget {
 
 class _GameScreenState extends State<GameScreen> {
   RoomService? _lazyRoomService;
+  WalletService? _lazyWalletService;
   bool _isDevTestMode = DevModeStore.isActive;
   String? _selectedPlayerId;
   bool _isGuessing = false;
   bool _isStartingNextRound = false;
   bool _isCreatingPlayAgain = false;
   bool _isAutoPicking = false;
+  bool _claimAttempted = false;
+  bool _isClaiming = false;
+  bool _claimFailed = false;
+
+  WalletService get _walletService =>
+      widget.walletService ?? (_lazyWalletService ??= FirestoreWalletService());
 
   @override
   void initState() {
@@ -352,6 +367,26 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
+  Future<void> _claimSettlementOnce() async {
+    if (_isClaiming) return;
+    setState(() {
+      _isClaiming = true;
+      _claimFailed = false;
+    });
+    try {
+      await _walletService.claimPayout(roomId: widget.roomId);
+      PlayerSessionStore.setActiveRoomId(null);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _claimFailed = true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isClaiming = false);
+      }
+    }
+  }
+
   Future<void> _handlePlayAgain(String fallbackName) async {
     if (_isCreatingPlayAgain) return;
     setState(() => _isCreatingPlayAgain = true);
@@ -360,19 +395,27 @@ class _GameScreenState extends State<GameScreen> {
           ? PlayerSessionStore.playerName.value.trim()
           : fallbackName;
       final newRoomId = await _roomService.createRoom(playerName: name);
+      try {
+        await UserProfileService().setActiveRoomId(newRoomId);
+      } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => RoomLobbyScreen(roomId: newRoomId)),
       );
     } catch (_) {
       if (!mounted) return;
-      _handleBackToLobby();
+      await _handleBackToLobby();
     } finally {
       if (mounted) setState(() => _isCreatingPlayAgain = false);
     }
   }
 
-  void _handleBackToLobby() {
+  Future<void> _handleBackToLobby() async {
+    try {
+      await UserProfileService().setActiveRoomId(null);
+    } catch (_) {}
+    PlayerSessionStore.setActiveRoomId(null);
+    if (!mounted) return;
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).popUntil((route) => route.isFirst);
     } else {
@@ -431,6 +474,13 @@ class _GameScreenState extends State<GameScreen> {
 
     final int currentRound =
         ((roomData['currentRound'] ?? roomData['round']) as num?)?.toInt() ?? 1;
+    final int entryFee = (roomData['entryFee'] as num?)?.toInt() ?? kEntryFee;
+    final Map<String, dynamic>? settlementMap = roomData['settlement'] is Map
+        ? Map<String, dynamic>.from(roomData['settlement'] as Map)
+        : null;
+    final Map<String, dynamic>? payoutsMap = settlementMap?['payouts'] is Map
+        ? Map<String, dynamic>.from(settlementMap!['payouts'] as Map)
+        : null;
 
     final list = <Map<String, dynamic>>[];
     for (final doc in playerDocs) {
@@ -443,12 +493,19 @@ class _GameScreenState extends State<GameScreen> {
         rMap[currentRound] = liveRoundPts;
       }
 
+      final int? payout = payoutsMap != null && payoutsMap.containsKey(doc.id)
+          ? (payoutsMap[doc.id] as num?)?.toInt()
+          : null;
+      final int? net = payout != null ? payout - entryFee : null;
+
       list.add({
         'id': doc.id,
         'name': name,
         'roundPoints': liveRoundPts,
         'roundScores': rMap,
         'totalPoints': totalPts,
+        'payout': payout,
+        'net': net,
       });
     }
 
@@ -791,11 +848,21 @@ class _GameScreenState extends State<GameScreen> {
         (activeDoc?.data()['name'] as String?) ??
         PlayerSessionStore.effectiveName;
 
+    if (isFinalScore && roomData['settlement'] != null && !_claimAttempted) {
+      _claimAttempted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _claimSettlementOnce();
+      });
+    }
+
     return NotebookStage(
       floatingDebugChip: debugChip,
       debugChipAtBottomLeft: true,
       children: [
-        TopBar(onBack: _handleBackToLobby),
+        TopBar(
+          profileStream: widget.profileStream,
+          onBack: _handleBackToLobby,
+        ),
         Positioned(
           left: 262,
           top: 10,
@@ -821,18 +888,30 @@ class _GameScreenState extends State<GameScreen> {
               ),
               FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text(
-                  isFinalScore
-                      ? 'Here is the final score card:'
-                      : 'Round $currentRound of $roundsTotal standings:',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.caveat(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.captionGrey,
-                    height: 1.05,
-                  ),
-                ),
+                child: isFinalScore
+                    ? ValueListenableBuilder<int>(
+                        valueListenable: PlayerSessionStore.balance,
+                        builder: (context, liveBal, _) => Text(
+                          'Final score card · Your balance: $liveBal',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.caveat(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.captionGrey,
+                            height: 1.05,
+                          ),
+                        ),
+                      )
+                    : Text(
+                        'Round $currentRound of $roundsTotal standings:',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.caveat(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.captionGrey,
+                          height: 1.05,
+                        ),
+                      ),
               ),
             ],
           ),
@@ -848,6 +927,31 @@ class _GameScreenState extends State<GameScreen> {
           ),
         ),
         if (isFinalScore) ...[
+          if (_claimFailed)
+            Positioned(
+              left: 602,
+              top: 336,
+              width: 140,
+              height: 44,
+              child: NotebookCard(
+                width: 140,
+                height: 44,
+                hatch: NotebookHatchStyle.yellow,
+                borderColor: AppColors.warningRed,
+                enabled: !_isClaiming,
+                onTap: _claimSettlementOnce,
+                child: Center(
+                  child: Text(
+                    _isClaiming ? 'CLAIMING...' : 'RETRY CLAIM',
+                    style: GoogleFonts.kalam(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.warningRed,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           Positioned(
             left: 258,
             top: 336,

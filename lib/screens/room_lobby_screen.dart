@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../models/economy.dart';
+import '../models/user_profile.dart';
 import '../services/room_service.dart';
+import '../services/wallet_service.dart';
 import '../utils/app_theme.dart';
 import '../widgets/notebook_stage.dart';
 import 'game_screen.dart';
@@ -14,16 +17,20 @@ import 'game_screen.dart';
 class RoomLobbyScreen extends StatefulWidget {
   final String roomId;
   final RoomService? roomService;
+  final WalletService? walletService;
   final Stream<DocumentSnapshot<Map<String, dynamic>>>? roomStream;
   final Stream<QuerySnapshot<Map<String, dynamic>>>? playersStream;
+  final Stream<UserProfile?>? profileStream;
   final String? currentUserIdOverride;
 
   const RoomLobbyScreen({
     super.key,
     required this.roomId,
     this.roomService,
+    this.walletService,
     this.roomStream,
     this.playersStream,
+    this.profileStream,
     this.currentUserIdOverride,
   });
 
@@ -33,6 +40,7 @@ class RoomLobbyScreen extends StatefulWidget {
 
 class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
   RoomService? _lazyRoomService;
+  WalletService? _lazyWalletService;
   bool _navigatedToGame = false;
   bool _isStarting = false;
   bool _isTogglingReady = false;
@@ -41,6 +49,9 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
 
   RoomService get _roomService =>
       widget.roomService ?? (_lazyRoomService ??= RoomService());
+
+  WalletService get _walletService =>
+      widget.walletService ?? (_lazyWalletService ??= FirestoreWalletService());
 
   String? get _currentUserId {
     if (widget.currentUserIdOverride != null) {
@@ -90,14 +101,15 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
     }
   }
 
-  Future<void> _toggleReady(bool currentlyReady) async {
+  Future<void> _toggleReadyAndEscrow(bool currentlyPaidAndReady) async {
     if (_isTogglingReady) return;
     setState(() => _isTogglingReady = true);
     try {
-      await _roomService.toggleReady(
-        roomId: widget.roomId,
-        isReady: !currentlyReady,
-      );
+      if (currentlyPaidAndReady) {
+        await _walletService.refundEntryAndUnready(roomId: widget.roomId);
+      } else {
+        await _walletService.payEntryAndReady(roomId: widget.roomId);
+      }
     } catch (e) {
       if (!mounted) return;
       showNotebookSnackBar(
@@ -131,7 +143,7 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
     setState(() => _isAddingSamples = true);
     try {
       await _roomService.addSamplePlayers(roomId: widget.roomId);
-      await _roomService.toggleReady(roomId: widget.roomId, isReady: true);
+      await _walletService.payEntryAndReady(roomId: widget.roomId);
     } catch (e) {
       if (!mounted) return;
       showNotebookSnackBar(
@@ -157,7 +169,10 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
         if (roomSnapshot.hasError) {
           return NotebookStage(
             children: [
-              TopBar(onBack: () => Navigator.of(context).pop()),
+              TopBar(
+                profileStream: widget.profileStream,
+                onBack: () => Navigator.of(context).pop(),
+              ),
               Center(
                 child: Text(
                   'Failed to load room.',
@@ -191,6 +206,9 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
         }
 
         final String? hostId = roomData?['hostId'] as String?;
+        final int entryFee =
+            (roomData?['entryFee'] as num?)?.toInt() ?? kEntryFee;
+        final int pot = (roomData?['pot'] as num?)?.toInt() ?? kPot;
         final int roundsTotalFromDb =
             (roomData?['roundsTotal'] as num?)?.toInt() ?? 3;
         if (_optimisticRoundsTotal != null &&
@@ -205,296 +223,375 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
         final String? myUid = _currentUserId;
         final bool isHost = hostId != null && myUid != null && hostId == myUid;
 
-        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: _playersStream,
-          builder: (context, playersSnapshot) {
-            final List<QueryDocumentSnapshot<Map<String, dynamic>>> playerDocs =
-                playersSnapshot.data?.docs ?? const [];
+        return ValueListenableBuilder<int>(
+          valueListenable: PlayerSessionStore.balance,
+          builder: (context, liveBalance, _) {
+            return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _playersStream,
+              builder: (context, playersSnapshot) {
+                final List<QueryDocumentSnapshot<Map<String, dynamic>>>
+                playerDocs = playersSnapshot.data?.docs ?? const [];
 
-            final seats =
-                assignPlayersToTableSeats<
-                  QueryDocumentSnapshot<Map<String, dynamic>>
-                >(
-                  players: playerDocs,
-                  getId: (doc) => doc.id,
-                  currentPlayerId: myUid,
-                );
+                final seats =
+                    assignPlayersToTableSeats<
+                      QueryDocumentSnapshot<Map<String, dynamic>>
+                    >(
+                      players: playerDocs,
+                      getId: (doc) => doc.id,
+                      currentPlayerId: myUid,
+                    );
 
-            bool myReady = false;
-            int readyCount = 0;
-            for (final doc in playerDocs) {
-              final data = doc.data();
-              final bool r = data['isReady'] == true;
-              if (r) readyCount++;
-              if (myUid != null && doc.id == myUid) {
-                myReady = r;
-              }
-            }
-
-            final bool sixJoined = playerDocs.length == 6;
-            final bool allReady = sixJoined && readyCount == 6;
-            final String statusText = sixJoined
-                ? (allReady
-                      ? '6/6 players ready!'
-                      : 'waiting for ready ($readyCount/6)')
-                : 'waiting for players (${playerDocs.length}/6)';
-
-            final seatWidgets = <TableSeatSlot, Widget>{};
-            for (final slot in kClockwiseTableSeats) {
-              final doc = seats[slot];
-              if (doc == null) {
-                seatWidgets[slot] = const TableSeatCard(
-                  name: 'EMPTY',
-                  isEmpty: true,
-                );
-              } else {
-                final data = doc.data();
-                final String pName = (data['name'] as String?) ?? 'Player';
-                final bool pReady = data['isReady'] == true;
-                final bool pIsHost = hostId != null && doc.id == hostId;
-                final bool pIsMe = myUid != null && doc.id == myUid;
-
-                String? badge;
-                Color badgeColor = AppColors.inkNavy;
-                if (pIsHost && pReady) {
-                  badge = 'HOST · READY ✓';
-                  badgeColor = AppColors.penGreen;
-                } else if (pIsHost) {
-                  badge = 'HOST';
-                  badgeColor = AppColors.inkNavy;
-                } else if (pReady) {
-                  badge = 'READY ✓';
-                  badgeColor = AppColors.penGreen;
-                } else if (pIsMe) {
-                  badge = 'YOU';
-                  badgeColor = AppColors.inkNavy;
-                } else {
-                  badge = 'JOINED';
-                  badgeColor = AppColors.captionGrey;
+                bool myReady = false;
+                bool myPaid = false;
+                int readyCount = 0;
+                int paidCount = 0;
+                for (final doc in playerDocs) {
+                  final data = doc.data();
+                  final bool r = data['isReady'] == true;
+                  final bool p =
+                      data['paid'] == true ||
+                      (kDebugMode && doc.id.startsWith('sample_'));
+                  if (r) readyCount++;
+                  if (p) paidCount++;
+                  if (myUid != null && doc.id == myUid) {
+                    myReady = r;
+                    myPaid = p;
+                  }
                 }
 
-                seatWidgets[slot] = TableSeatCard(
-                  name: pName,
-                  badgeText: badge,
-                  badgeColor: badgeColor,
-                  subtitle: pIsMe
-                      ? (pReady ? 'Tap to unready' : 'Tap to ready')
-                      : null,
-                  hatch: pReady
-                      ? NotebookHatchStyle.green
-                      : (pIsMe
-                            ? NotebookHatchStyle.blue
-                            : NotebookHatchStyle.none),
-                  onTap: pIsMe ? () => _toggleReady(pReady) : null,
-                );
-              }
-            }
+                final bool myPaidAndReady = myPaid && myReady;
+                final bool canAfford = liveBalance >= entryFee;
+                final bool flashLow = !myPaid && !canAfford;
 
-            return NotebookStage(
-              children: [
-                TopBar(onBack: () => Navigator.of(context).pop()),
-                TableLayout(
-                  tableHatch: NotebookHatchStyle.yellow,
-                  tableChild: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'ROOM CODE',
-                        style: GoogleFonts.kalam(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.5,
-                          color: AppColors.inkNavy,
-                          height: 1.0,
-                        ),
-                      ),
-                      NotebookCard(
-                        width: 158,
-                        height: 36,
-                        backgroundColor: AppColors.hatchYellowLight,
-                        borderWidth: 2.0,
-                        shadowOffset: const Offset(2, 3),
-                        rotationDegrees: -2.0,
-                        onTap: _copyRoomCode,
-                        child: Center(
-                          child: Text(
-                            widget.roomId,
+                final bool sixJoined = playerDocs.length == 6;
+                final bool allReady = sixJoined && readyCount == 6;
+                final bool allPaid = sixJoined && paidCount == 6;
+                final bool canStart = allReady && allPaid;
+
+                final String statusText = sixJoined
+                    ? (canStart
+                          ? '6/6 paid & ready!'
+                          : 'waiting for paid ($paidCount/6)')
+                    : 'waiting for players (${playerDocs.length}/6)';
+
+                final seatWidgets = <TableSeatSlot, Widget>{};
+                for (final slot in kClockwiseTableSeats) {
+                  final doc = seats[slot];
+                  if (doc == null) {
+                    seatWidgets[slot] = const TableSeatCard(
+                      name: 'EMPTY',
+                      isEmpty: true,
+                    );
+                  } else {
+                    final data = doc.data();
+                    final String pName = (data['name'] as String?) ?? 'Player';
+                    final bool pReady = data['isReady'] == true;
+                    final bool pPaid =
+                        data['paid'] == true ||
+                        (kDebugMode && doc.id.startsWith('sample_'));
+                    final bool pIsHost = hostId != null && doc.id == hostId;
+                    final bool pIsMe = myUid != null && doc.id == myUid;
+                    final bool pDone = pReady && pPaid;
+
+                    String? badge;
+                    Color badgeColor = AppColors.inkNavy;
+                    if (pIsHost && pDone) {
+                      badge = 'HOST · PAID ✓';
+                      badgeColor = AppColors.penGreen;
+                    } else if (pIsHost) {
+                      badge = 'HOST';
+                      badgeColor = AppColors.inkNavy;
+                    } else if (pDone) {
+                      badge = 'PAID ✓';
+                      badgeColor = AppColors.penGreen;
+                    } else if (pIsMe) {
+                      badge = 'YOU';
+                      badgeColor = AppColors.inkNavy;
+                    } else {
+                      badge = 'JOINED';
+                      badgeColor = AppColors.captionGrey;
+                    }
+
+                    String? subtitle;
+                    VoidCallback? seatOnTap;
+                    if (pIsMe) {
+                      if (pDone) {
+                        subtitle = status == 'waiting'
+                            ? 'Tap to refund'
+                            : 'Locked in';
+                        seatOnTap = status == 'waiting'
+                            ? () => _toggleReadyAndEscrow(true)
+                            : null;
+                      } else if (!canAfford) {
+                        subtitle = 'NOT ENOUGH POINTS';
+                        seatOnTap = null;
+                      } else {
+                        subtitle = 'TAP READY ($entryFee)';
+                        seatOnTap = () => _toggleReadyAndEscrow(false);
+                      }
+                    }
+
+                    seatWidgets[slot] = TableSeatCard(
+                      name: pName,
+                      badgeText: badge,
+                      badgeColor: badgeColor,
+                      subtitle: subtitle,
+                      hatch: pDone
+                          ? NotebookHatchStyle.green
+                          : (pIsMe
+                                ? NotebookHatchStyle.blue
+                                : NotebookHatchStyle.none),
+                      onTap: seatOnTap,
+                    );
+                  }
+                }
+
+                return NotebookStage(
+                  children: [
+                    TopBar(
+                      profileStream: widget.profileStream,
+                      flashLowBalance: flashLow,
+                      onBack: () => Navigator.of(context).pop(),
+                    ),
+                    TableLayout(
+                      tableHatch: NotebookHatchStyle.yellow,
+                      tableChild: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'ROOM CODE',
                             style: GoogleFonts.kalam(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 3,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.5,
                               color: AppColors.inkNavy,
                               height: 1.0,
                             ),
                           ),
-                        ),
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (isHost) ...[
-                            NotebookIconButton(
-                              icon: NotebookIconType.minus,
-                              size: 44,
-                              tooltip: 'Decrease rounds',
-                              onTap: () =>
-                                  _updateRounds(roundsTotal - 1, roundsTotal),
-                            ),
-                            const SizedBox(width: 10),
-                          ],
-                          Text(
-                            'rounds: $roundsTotal',
-                            style: GoogleFonts.caveat(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.inkNavy,
-                            ),
-                          ),
-                          if (isHost) ...[
-                            const SizedBox(width: 10),
-                            NotebookIconButton(
-                              icon: NotebookIconType.plus,
-                              size: 44,
-                              tooltip: 'Increase rounds',
-                              onTap: () =>
-                                  _updateRounds(roundsTotal + 1, roundsTotal),
-                            ),
-                          ],
-                        ],
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              statusText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.caveat(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: allReady
-                                    ? AppColors.penGreen
-                                    : AppColors.captionGrey,
+                          NotebookCard(
+                            width: 158,
+                            height: 34,
+                            backgroundColor: AppColors.hatchYellowLight,
+                            borderWidth: 2.0,
+                            shadowOffset: const Offset(2, 3),
+                            rotationDegrees: -2.0,
+                            onTap: _copyRoomCode,
+                            child: Center(
+                              child: Text(
+                                widget.roomId,
+                                style: GoogleFonts.kalam(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 3,
+                                  color: AppColors.inkNavy,
+                                  height: 1.0,
+                                ),
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          if (isHost)
-                            NotebookCard(
-                              width: 120,
-                              height: 44,
-                              hatch: allReady
-                                  ? NotebookHatchStyle.blue
-                                  : NotebookHatchStyle.none,
-                              backgroundColor: allReady
-                                  ? null
-                                  : AppColors.cardWhite,
-                              enabled: sixJoined && !_isStarting,
-                              onTap: () {
-                                if (!allReady) {
-                                  showNotebookSnackBar(
-                                    context,
-                                    'Waiting for all 6 players to tap Ready!',
-                                  );
-                                  return;
-                                }
-                                _startGame();
-                              },
-                              child: Center(
+                          Text(
+                            'ENTRY $entryFee · POT $pot',
+                            style: GoogleFonts.kalam(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w900,
+                              color: AppColors.inkNavy,
+                              height: 1.0,
+                            ),
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (isHost) ...[
+                                NotebookIconButton(
+                                  icon: NotebookIconType.minus,
+                                  size: 44,
+                                  tooltip: 'Decrease rounds',
+                                  onTap: () =>
+                                      _updateRounds(roundsTotal - 1, roundsTotal),
+                                ),
+                                const SizedBox(width: 10),
+                              ],
+                              Text(
+                                'rounds: $roundsTotal',
+                                style: GoogleFonts.caveat(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.inkNavy,
+                                ),
+                              ),
+                              if (isHost) ...[
+                                const SizedBox(width: 10),
+                                NotebookIconButton(
+                                  icon: NotebookIconType.plus,
+                                  size: 44,
+                                  tooltip: 'Increase rounds',
+                                  onTap: () =>
+                                      _updateRounds(roundsTotal + 1, roundsTotal),
+                                ),
+                              ],
+                            ],
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
                                 child: Text(
-                                  _isStarting ? 'STARTING...' : 'START',
-                                  style: GoogleFonts.kalam(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w900,
-                                    color: allReady
-                                        ? AppColors.inkNavy
+                                  statusText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.caveat(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: canStart
+                                        ? AppColors.penGreen
                                         : AppColors.captionGrey,
                                   ),
                                 ),
                               ),
-                            )
-                          else
-                            NotebookCard(
-                              width: 120,
-                              height: 44,
-                              hatch: myReady
-                                  ? NotebookHatchStyle.green
-                                  : NotebookHatchStyle.blue,
-                              enabled: !_isTogglingReady,
-                              onTap: () => _toggleReady(myReady),
-                              child: Center(
-                                child: Text(
-                                  myReady ? 'READY ✓' : 'TAP READY',
-                                  style: GoogleFonts.kalam(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.inkNavy,
+                              const SizedBox(width: 8),
+                              if (isHost)
+                                NotebookCard(
+                                  width: 120,
+                                  height: 44,
+                                  hatch: canStart
+                                      ? NotebookHatchStyle.blue
+                                      : NotebookHatchStyle.none,
+                                  backgroundColor: canStart
+                                      ? null
+                                      : AppColors.cardWhite,
+                                  enabled: canStart && !_isStarting,
+                                  onTap: canStart && !_isStarting
+                                      ? _startGame
+                                      : null,
+                                  child: Center(
+                                    child: Text(
+                                      _isStarting ? 'STARTING...' : 'START',
+                                      style: GoogleFonts.kalam(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w900,
+                                        color: canStart
+                                            ? AppColors.inkNavy
+                                            : AppColors.captionGrey,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              else
+                                NotebookCard(
+                                  width: 138,
+                                  height: 44,
+                                  hatch: myPaidAndReady
+                                      ? NotebookHatchStyle.green
+                                      : (!canAfford
+                                            ? NotebookHatchStyle.none
+                                            : NotebookHatchStyle.blue),
+                                  backgroundColor: !myPaidAndReady && !canAfford
+                                      ? AppColors.cardWhite
+                                      : null,
+                                  borderColor: !myPaidAndReady && !canAfford
+                                      ? AppColors.warningRed
+                                      : AppColors.inkNavy,
+                                  enabled:
+                                      !_isTogglingReady &&
+                                      (myPaidAndReady || canAfford),
+                                  onTap:
+                                      (!_isTogglingReady &&
+                                          (myPaidAndReady || canAfford))
+                                      ? () => _toggleReadyAndEscrow(
+                                          myPaidAndReady,
+                                        )
+                                      : null,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                  ),
+                                  child: Center(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        myPaidAndReady
+                                            ? 'PAID ✓'
+                                            : (!canAfford
+                                                  ? 'NOT ENOUGH POINTS'
+                                                  : 'TAP READY ($entryFee)'),
+                                        style: GoogleFonts.kalam(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: !myPaidAndReady && !canAfford
+                                              ? AppColors.warningRed
+                                              : AppColors.inkNavy,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ),
+                            ],
+                          ),
                         ],
                       ),
-                    ],
-                  ),
-                  seatWidgets: seatWidgets,
-                ),
-                if (kDebugMode)
-                  Positioned(
-                    left: 56,
-                    bottom: 10,
-                    child: ValueListenableBuilder<bool>(
-                      valueListenable: DevModeStore.enabled,
-                      builder: (context, isDevOn, _) {
-                        if (!isDevOn) return const SizedBox.shrink();
-                        if (playerDocs.length < 6) {
-                          return NotebookCard(
-                            width: 210,
-                            height: 44,
-                            backgroundColor: AppColors.cardWhite,
-                            borderColor: AppColors.warningRed,
-                            onTap: _isAddingSamples ? null : _addSamplePlayers,
-                            child: Center(
-                              child: Text(
-                                _isAddingSamples
-                                    ? 'ADDING SAMPLES...'
-                                    : 'DEV: ADD 5 SAMPLE PLAYERS',
-                                style: GoogleFonts.kalam(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.warningRed,
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-                        if (isHost && !myReady) {
-                          return NotebookCard(
-                            width: 170,
-                            height: 44,
-                            backgroundColor: AppColors.cardWhite,
-                            borderColor: AppColors.warningRed,
-                            onTap: _isTogglingReady
-                                ? null
-                                : () => _toggleReady(false),
-                            child: Center(
-                              child: Text(
-                                'DEV: MARK HOST READY',
-                                style: GoogleFonts.kalam(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.warningRed,
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-                        return const SizedBox.shrink();
-                      },
+                      seatWidgets: seatWidgets,
                     ),
-                  ),
-              ],
+                    if (kDebugMode)
+                      Positioned(
+                        left: 56,
+                        bottom: 10,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: DevModeStore.enabled,
+                          builder: (context, isDevOn, _) {
+                            if (!isDevOn) return const SizedBox.shrink();
+                            if (playerDocs.length < 6) {
+                              return NotebookCard(
+                                width: 210,
+                                height: 44,
+                                backgroundColor: AppColors.cardWhite,
+                                borderColor: AppColors.warningRed,
+                                onTap: _isAddingSamples
+                                    ? null
+                                    : _addSamplePlayers,
+                                child: Center(
+                                  child: Text(
+                                    _isAddingSamples
+                                        ? 'ADDING SAMPLES...'
+                                        : 'DEV: ADD 5 SAMPLE PLAYERS',
+                                    style: GoogleFonts.kalam(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.warningRed,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                            if (isHost && !myPaidAndReady) {
+                              return NotebookCard(
+                                width: 176,
+                                height: 44,
+                                backgroundColor: AppColors.cardWhite,
+                                borderColor: AppColors.warningRed,
+                                enabled: !_isTogglingReady && canAfford,
+                                onTap: (!_isTogglingReady && canAfford)
+                                    ? () => _toggleReadyAndEscrow(false)
+                                    : null,
+                                child: Center(
+                                  child: Text(
+                                    canAfford
+                                        ? 'DEV: PAY & READY HOST'
+                                        : 'NOT ENOUGH POINTS',
+                                    style: GoogleFonts.kalam(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.warningRed,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                            return const SizedBox.shrink();
+                          },
+                        ),
+                      ),
+                  ],
+                );
+              },
             );
           },
         );

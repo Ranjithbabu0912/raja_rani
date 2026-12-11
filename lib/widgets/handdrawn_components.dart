@@ -1085,9 +1085,13 @@ class NotebookScoreTable extends StatelessWidget {
         ? [1]
         : (allRounds.toList()..sort());
 
+    final double roundAreaWidth = isFinalScore ? 210.0 : 296.0;
     final double roundColWidth = sortedRoundNumbers.length <= 4
-        ? (296.0 / sortedRoundNumbers.length)
-        : 64.0;
+        ? (roundAreaWidth / sortedRoundNumbers.length)
+        : 54.0;
+    final double rankColWidth = isFinalScore ? 46.0 : 52.0;
+    final double playerColWidth = isFinalScore ? 116.0 : 146.0;
+    final double totalColWidth = isFinalScore ? 62.0 : 78.0;
 
     return NotebookCard(
       width: 600,
@@ -1110,7 +1114,7 @@ class NotebookScoreTable extends StatelessWidget {
             child: Row(
               children: [
                 SizedBox(
-                  width: 52,
+                  width: rankColWidth,
                   child: Text(
                     'RANK',
                     style: GoogleFonts.kalam(
@@ -1121,7 +1125,7 @@ class NotebookScoreTable extends StatelessWidget {
                   ),
                 ),
                 SizedBox(
-                  width: 146,
+                  width: playerColWidth,
                   child: Text(
                     'PLAYER',
                     style: GoogleFonts.kalam(
@@ -1154,7 +1158,7 @@ class NotebookScoreTable extends StatelessWidget {
                   ),
                 ),
                 SizedBox(
-                  width: 78,
+                  width: totalColWidth,
                   child: Text(
                     'TOTAL',
                     textAlign: TextAlign.right,
@@ -1165,6 +1169,32 @@ class NotebookScoreTable extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (isFinalScore) ...[
+                  SizedBox(
+                    width: 66,
+                    child: Text(
+                      'PAYOUT',
+                      textAlign: TextAlign.right,
+                      style: GoogleFonts.kalam(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.inkNavy,
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 60,
+                    child: Text(
+                      'NET',
+                      textAlign: TextAlign.right,
+                      style: GoogleFonts.kalam(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.inkNavy,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1183,6 +1213,8 @@ class NotebookScoreTable extends StatelessWidget {
                     : const {};
                 final int legacyRoundPts = (item['roundPoints'] as int?) ?? 0;
                 final int totalPts = (item['totalPoints'] as int?) ?? 0;
+                final int? payoutPts = item['payout'] as int?;
+                final int? netPts = item['net'] as int?;
                 final int rank = index + 1;
                 final bool isWinner = rank == 1 && isFinalScore;
 
@@ -1205,11 +1237,11 @@ class NotebookScoreTable extends StatelessWidget {
                   child: Row(
                     children: [
                       SizedBox(
-                        width: 52,
+                        width: rankColWidth,
                         child: Text(
                           isWinner ? '★ #1' : '#$rank',
                           style: GoogleFonts.kalam(
-                            fontSize: 14,
+                            fontSize: 13,
                             fontWeight: FontWeight.w900,
                             color: isWinner
                                 ? AppColors.warningRed
@@ -1218,13 +1250,13 @@ class NotebookScoreTable extends StatelessWidget {
                         ),
                       ),
                       SizedBox(
-                        width: 146,
+                        width: playerColWidth,
                         child: Text(
                           name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.patrickHand(
-                            fontSize: 15,
+                            fontSize: 14,
                             fontWeight: isWinner
                                 ? FontWeight.w800
                                 : FontWeight.w600,
@@ -1256,19 +1288,47 @@ class NotebookScoreTable extends StatelessWidget {
                         ),
                       ),
                       SizedBox(
-                        width: 78,
+                        width: totalColWidth,
                         child: Text(
                           '$totalPts',
                           textAlign: TextAlign.right,
                           style: GoogleFonts.kalam(
-                            fontSize: 15,
+                            fontSize: 14,
                             fontWeight: FontWeight.w900,
-                            color: isWinner
-                                ? AppColors.penGreen
-                                : AppColors.inkNavy,
+                            color: AppColors.inkNavy,
                           ),
                         ),
                       ),
+                      if (isFinalScore) ...[
+                        SizedBox(
+                          width: 66,
+                          child: Text(
+                            payoutPts != null ? '$payoutPts' : '—',
+                            textAlign: TextAlign.right,
+                            style: GoogleFonts.kalam(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.inkNavy,
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 60,
+                          child: Text(
+                            netPts != null
+                                ? (netPts >= 0 ? '+$netPts' : '$netPts')
+                                : '—',
+                            textAlign: TextAlign.right,
+                            style: GoogleFonts.kalam(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w900,
+                              color: (netPts ?? 0) >= 0
+                                  ? AppColors.penGreen
+                                  : AppColors.warningRed,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 );
