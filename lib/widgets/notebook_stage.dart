@@ -841,9 +841,9 @@ Future<String?> showPlayerNameDialog(
     builder: (ctx) => Stack(
       children: [
         Positioned(
-          left: 232,
+          left: showSignOut ? 212 : 232,
           top: showSignOut ? 64 : 90,
-          width: 380,
+          width: showSignOut ? 420 : 380,
           height: showSignOut ? 262 : 210,
           child: NotebookCard(
             backgroundColor: AppColors.cardWhite,
@@ -977,7 +977,7 @@ Future<String?> showPlayerNameDialog(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       NotebookCard(
-                        width: 124,
+                        width: 108,
                         height: 44,
                         backgroundColor: AppColors.cardWhite,
                         borderColor: AppColors.warningRed,
@@ -1008,9 +1008,42 @@ Future<String?> showPlayerNameDialog(
                         ),
                       ),
                       if (kDebugMode) ...[
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
+                        ValueListenableBuilder<bool>(
+                          valueListenable: DevModeStore.enabled,
+                          builder: (context, isDevOn, _) {
+                            return NotebookCard(
+                              width: 96,
+                              height: 44,
+                              hatch: isDevOn
+                                  ? NotebookHatchStyle.yellow
+                                  : NotebookHatchStyle.none,
+                              backgroundColor: AppColors.cardWhite,
+                              borderColor: isDevOn
+                                  ? AppColors.warningRed
+                                  : AppColors.inkNavy,
+                              borderWidth: 2.0,
+                              shadowOffset: const Offset(2, 2),
+                              onTap: DevModeStore.toggle,
+                              child: Center(
+                                child: Text(
+                                  isDevOn ? 'DEV: ON' : 'DEV: OFF',
+                                  style: GoogleFonts.kalam(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w900,
+                                    color: isDevOn
+                                        ? AppColors.warningRed
+                                        : AppColors.captionGrey,
+                                    height: 1.0,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(width: 8),
                         NotebookCard(
-                          width: 156,
+                          width: 138,
                           height: 44,
                           hatch: NotebookHatchStyle.yellow,
                           borderColor: AppColors.warningRed,
@@ -1206,41 +1239,6 @@ class TopBar extends StatelessWidget {
                         onTap: () => _openLedger(context, liveProfile),
                       ),
                       const Spacer(),
-                      if (kDebugMode) ...[
-                        ValueListenableBuilder<bool>(
-                          valueListenable: DevModeStore.enabled,
-                          builder: (context, isDevOn, _) {
-                            return NotebookCard(
-                              height: 44,
-                              hatch: isDevOn
-                                  ? NotebookHatchStyle.yellow
-                                  : NotebookHatchStyle.none,
-                              borderColor: isDevOn
-                                  ? AppColors.warningRed
-                                  : AppColors.inkNavy,
-                              shadowOffset: const Offset(2, 3),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              onTap: DevModeStore.toggle,
-                              child: Center(
-                                child: Text(
-                                  isDevOn ? 'DEV: ON' : 'DEV: OFF',
-                                  style: GoogleFonts.kalam(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w900,
-                                    color: isDevOn
-                                        ? AppColors.warningRed
-                                        : AppColors.captionGrey,
-                                    height: 1.0,
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        const SizedBox(width: 8),
-                      ],
                       NotebookIconButton(
                         icon: NotebookIconType.settings,
                         tooltip: 'Settings',

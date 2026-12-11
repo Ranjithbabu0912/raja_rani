@@ -641,9 +641,12 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('DEV: ON'), findsOneWidget);
       expect(find.text('DEV: ADD 5 SAMPLE PLAYERS'), findsOneWidget);
 
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('DEV: ON'), findsOneWidget);
       await tester.tap(find.text('DEV: ON'));
       await tester.pump();
 
