@@ -2,6 +2,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
     function isMember(roomId) {
       return signedIn() &&
         exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid));
@@ -10,19 +11,137 @@ service cloud.firestore {
       return signedIn() &&
         get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid;
     }
+
+    function statsUnchanged() {
+      return request.resource.data.gamesPlayed == resource.data.gamesPlayed
+        && request.resource.data.wins == resource.data.wins
+        && request.resource.data.losses == resource.data.losses
+        && request.resource.data.netPoints == resource.data.netPoints;
+    }
+
+    function isProfileOnlyUpdate() {
+      return request.resource.data.balance == resource.data.balance
+        && statsUnchanged()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['displayName', 'photoUrl', 'activeRoomId', 'lastSeen']);
+    }
+
+    function isValidEntryDebit(uid) {
+      let roomId = request.resource.data.lastLedgerRoomId;
+      let ledgerId = request.resource.data.lastLedgerId;
+      let ledgerPath = /databases/$(database)/documents/users/$(uid)/ledger/$(ledgerId);
+      let roomData = get(/databases/$(database)/documents/rooms/$(roomId)).data;
+      return roomId is string
+        && ledgerId is string
+        && ledgerId.matches('entry_' + roomId + '_[0-9]+')
+        && !exists(ledgerPath)
+        && existsAfter(ledgerPath)
+        && getAfter(ledgerPath).data.type == 'entry'
+        && getAfter(ledgerPath).data.roomId == roomId
+        && roomData.status == 'waiting'
+        && resource.data.balance >= roomData.entryFee
+        && request.resource.data.balance == resource.data.balance - roomData.entryFee
+        && statsUnchanged()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['balance', 'lastSeen', 'lastLedgerId', 'lastLedgerRoomId']);
+    }
+
+    function isValidRefundCredit(uid) {
+      let roomId = request.resource.data.lastLedgerRoomId;
+      let ledgerId = request.resource.data.lastLedgerId;
+      let ledgerPath = /databases/$(database)/documents/users/$(uid)/ledger/$(ledgerId);
+      let roomData = get(/databases/$(database)/documents/rooms/$(roomId)).data;
+      let playerRef = /databases/$(database)/documents/rooms/$(roomId)/players/$(uid);
+      let playerBefore = get(playerRef).data;
+      return roomId is string
+        && ledgerId is string
+        && playerBefore.get('paid', false) == true
+        && ledgerId == 'refund_' + roomId + '_' + string(playerBefore.paymentSeq)
+        && getAfter(playerRef).data.get('paid', false) == false
+        && !exists(ledgerPath)
+        && existsAfter(ledgerPath)
+        && getAfter(ledgerPath).data.type == 'refund'
+        && getAfter(ledgerPath).data.roomId == roomId
+        && roomData.status == 'waiting'
+        && request.resource.data.balance == resource.data.balance + roomData.entryFee
+        && statsUnchanged()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['balance', 'lastSeen', 'lastLedgerId', 'lastLedgerRoomId']);
+    }
+
+    function isValidPayoutCredit(uid) {
+      let roomId = request.resource.data.lastLedgerRoomId;
+      let ledgerId = request.resource.data.lastLedgerId;
+      let ledgerPath = /databases/$(database)/documents/users/$(uid)/ledger/$(ledgerId);
+      let roomData = get(/databases/$(database)/documents/rooms/$(roomId)).data;
+      let payout = roomData.settlement.payouts[uid];
+      return roomId is string
+        && ledgerId == 'payout_' + roomId
+        && !exists(ledgerPath)
+        && existsAfter(ledgerPath)
+        && getAfter(ledgerPath).data.type == 'payout'
+        && getAfter(ledgerPath).data.roomId == roomId
+        && roomData.status == 'completed'
+        && ('settlement' in roomData)
+        && (uid in roomData.settlement.payouts)
+        && request.resource.data.balance == resource.data.balance + payout
+        && request.resource.data.gamesPlayed == resource.data.gamesPlayed + 1
+        && request.resource.data.netPoints == resource.data.netPoints + (payout - roomData.entryFee)
+        && request.resource.data.wins >= resource.data.wins
+        && request.resource.data.wins <= resource.data.wins + 1
+        && request.resource.data.losses >= resource.data.losses
+        && request.resource.data.losses <= resource.data.losses + 1
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['balance', 'gamesPlayed', 'wins', 'losses', 'netPoints', 'activeRoomId', 'lastSeen', 'lastLedgerId', 'lastLedgerRoomId']);
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if isOwner(uid)
+        && request.resource.data.balance == 10000
+        && request.resource.data.gamesPlayed == 0
+        && request.resource.data.wins == 0
+        && request.resource.data.losses == 0
+        && request.resource.data.netPoints == 0;
+      allow update: if isOwner(uid)
+        && (isProfileOnlyUpdate()
+            || isValidEntryDebit(uid)
+            || isValidRefundCredit(uid)
+            || isValidPayoutCredit(uid));
+      allow delete: if false;
+
+      match /ledger/{entryId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid)
+          && request.resource.data.type in ['entry', 'refund', 'payout']
+          && request.resource.data.roomId is string
+          && entryId.matches(request.resource.data.type + '_' + request.resource.data.roomId + '(_[0-9]+)?')
+          && getAfter(/databases/$(database)/documents/users/$(uid)).data.balance == request.resource.data.balanceAfter;
+        allow update, delete: if false;
+      }
+    }
+
     match /rooms/{roomId} {
       allow get: if signedIn();
       allow list: if false;
       allow create: if signedIn()
         && request.resource.data.hostId == request.auth.uid
         && request.resource.data.status == 'waiting';
-      allow update: if isMember(roomId);
+      allow update: if isMember(roomId)
+        && (!('settlement' in request.resource.data)
+            || (!('settlement' in resource.data) && request.resource.data.status == 'completed')
+            || ('settlement' in resource.data && request.resource.data.settlement == resource.data.settlement));
       allow delete: if false;
       match /players/{playerId} {
         allow read: if signedIn();
         allow create: if signedIn() && (playerId == request.auth.uid
           || (isHost(roomId) && playerId.matches('sample_.*')));
-        allow update: if isMember(roomId);
+        allow update: if isMember(roomId)
+          && (!(request.resource.data.get('paid', false) == true
+                && resource.data.get('paid', false) != true)
+              || (playerId == request.auth.uid
+                  && request.resource.data.paymentSeq is int
+                  && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/ledger/$('entry_' + roomId + '_' + string(request.resource.data.paymentSeq)))));
         allow delete: if false;
       }
       match /rounds/{roundId} {
