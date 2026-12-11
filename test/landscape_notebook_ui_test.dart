@@ -80,6 +80,8 @@ Future<FakeFirebaseFirestore> _seedRoom({
           'name': names[i],
           'role': status == 'roleSelection' ? '' : roles[i],
           'isReady': readyAll,
+          'paid': readyAll,
+          'paymentSeq': readyAll ? 1 : 0,
           'score': (6 - i) * 5000,
           'roundScore': (6 - i) * 1000,
           'joinedAt': Timestamp.fromDate(
@@ -168,7 +170,7 @@ void main() {
         expect(find.text('(HOST)'), findsOneWidget);
         expect(find.text('Join game'), findsOneWidget);
         expect(find.text('Custom game'), findsOneWidget);
-        expect(find.text('★ 100000'), findsOneWidget);
+        expect(find.text('★ 10000'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
 
@@ -222,7 +224,7 @@ void main() {
         expect(find.text('ROOM CODE'), findsOneWidget);
         expect(find.text('ROOM55'), findsOneWidget);
         expect(find.text('rounds: 3'), findsOneWidget);
-        expect(find.text('6/6 players ready!'), findsOneWidget);
+        expect(find.text('6/6 paid & ready!'), findsOneWidget);
         expect(find.text('START'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
@@ -415,7 +417,7 @@ void main() {
         await tester.pump();
 
         expect(find.text('★ GOOD GAME!'), findsOneWidget);
-        expect(find.text('Here is the final score card:'), findsOneWidget);
+        expect(find.textContaining('Final score card'), findsOneWidget);
         expect(find.text('PLAY AGAIN'), findsOneWidget);
         expect(find.text('BACK TO LOBBY'), findsOneWidget);
         expect(find.text('★ #1'), findsOneWidget);
