@@ -7,11 +7,14 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../models/economy.dart';
 import '../models/user_profile.dart';
+import '../models/voice_config.dart';
 import '../screens/login_screen.dart';
 import '../services/google_auth_helper.dart';
 import '../services/user_profile_service.dart';
+import '../services/voice_service.dart';
 import '../services/wallet_service.dart';
 import '../utils/app_theme.dart';
+import '../utils/dev_mode.dart';
 
 /// Thin in-memory cache of the active user's persisted profile (`users/{uid}`).
 class PlayerSessionStore {
@@ -76,17 +79,8 @@ class PlayerSessionStore {
   }
 }
 
-/// Shared debug-only dev mode toggle state (`kDebugMode` only).
-class DevModeStore {
-  static final ValueNotifier<bool> enabled = ValueNotifier<bool>(kDebugMode);
-
-  static bool get isActive => kDebugMode && enabled.value;
-
-  static void toggle() {
-    if (!kDebugMode) return;
-    enabled.value = !enabled.value;
-  }
-}
+/// Backwards-compatible alias to session-scoped [DevMode].
+typedef DevModeStore = DevMode;
 
 /// Hatched pencil-fill color styles defined by the notebook design tokens.
 enum NotebookHatchStyle { none, green, blue, yellow }
@@ -143,19 +137,25 @@ class NotebookStage extends StatelessWidget {
                       child: CustomPaint(painter: _NotebookStagePaperPainter()),
                     ),
                     ...children,
-                    if (kDebugMode && floatingDebugChip != null)
-                      debugChipAtBottomLeft
-                          ? Positioned(
-                              left: 56,
-                              bottom: 10,
-                              child: floatingDebugChip!,
-                            )
-                          : Positioned(
-                              top: 8,
-                              left: 266,
-                              right: 256,
-                              child: Center(child: floatingDebugChip!),
-                            ),
+                    if (floatingDebugChip != null)
+                      ValueListenableBuilder<bool>(
+                        valueListenable: DevMode.enabled,
+                        builder: (context, isDevOn, _) {
+                          if (!isDevOn) return const SizedBox.shrink();
+                          return debugChipAtBottomLeft
+                              ? Positioned(
+                                  left: 56,
+                                  bottom: 10,
+                                  child: floatingDebugChip!,
+                                )
+                              : Positioned(
+                                  top: 8,
+                                  left: 266,
+                                  right: 256,
+                                  child: Center(child: floatingDebugChip!),
+                                );
+                        },
+                      ),
                     if (modalOverlay != null) Positioned.fill(child: modalOverlay!),
                   ],
                 ),
@@ -279,6 +279,7 @@ class NotebookCard extends StatefulWidget {
   final double rotationDegrees;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final bool enabled;
 
   const NotebookCard({
@@ -295,6 +296,7 @@ class NotebookCard extends StatefulWidget {
     this.rotationDegrees = 0.0,
     this.padding = EdgeInsets.zero,
     this.onTap,
+    this.onLongPress,
     this.enabled = true,
   });
 
@@ -316,7 +318,8 @@ class _NotebookCardState extends State<NotebookCard> {
   Widget build(BuildContext context) {
     final BorderRadius radius =
         widget.borderRadius ?? NotebookCard.irregularCorners;
-    final bool interactive = widget.onTap != null && widget.enabled;
+    final bool interactive =
+        (widget.onTap != null || widget.onLongPress != null) && widget.enabled;
 
     Widget cardBody = AnimatedScale(
       scale: _pressed ? 0.96 : 1.0,
@@ -399,6 +402,7 @@ class _NotebookCardState extends State<NotebookCard> {
           onTapDown: (_) => setState(() => _pressed = true),
           onTapUp: (_) => setState(() => _pressed = false),
           onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
           onTapCancel: () => setState(() => _pressed = false),
           child: cardBody,
         ),
@@ -408,26 +412,45 @@ class _NotebookCardState extends State<NotebookCard> {
 }
 
 /// Custom-painted hand-drawn UI icon types (no emoji).
-enum NotebookIconType { settings, bell, help, back, close, plus, minus, edit }
+enum NotebookIconType {
+  settings,
+  bell,
+  help,
+  back,
+  close,
+  plus,
+  minus,
+  edit,
+  micOn,
+  micOff,
+  speakerOn,
+  speakerOff,
+}
 
 /// 44x44 minimum hand-drawn notebook icon button.
 class NotebookIconButton extends StatelessWidget {
   final NotebookIconType icon;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final bool showRedDot;
+  final bool showGreenDot;
   final double size;
   final NotebookHatchStyle hatch;
   final Color? backgroundColor;
+  final Color borderColor;
   final String? tooltip;
 
   const NotebookIconButton({
     super.key,
     required this.icon,
     required this.onTap,
+    this.onLongPress,
     this.showRedDot = false,
+    this.showGreenDot = false,
     this.size = 44,
     this.hatch = NotebookHatchStyle.none,
     this.backgroundColor,
+    this.borderColor = AppColors.inkNavy,
     this.tooltip,
   });
 
@@ -438,6 +461,7 @@ class NotebookIconButton extends StatelessWidget {
       height: size,
       hatch: hatch,
       backgroundColor: backgroundColor,
+      borderColor: borderColor,
       borderRadius: const BorderRadius.only(
         topLeft: Radius.circular(11),
         topRight: Radius.circular(8),
@@ -446,6 +470,7 @@ class NotebookIconButton extends StatelessWidget {
       ),
       shadowOffset: const Offset(2, 3),
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -465,7 +490,7 @@ class NotebookIconButton extends StatelessWidget {
                     painter: _NotebookIconPainter(icon),
                   ),
           ),
-          if (showRedDot)
+          if (showRedDot || showGreenDot)
             Positioned(
               top: 5,
               right: 5,
@@ -473,7 +498,9 @@ class NotebookIconButton extends StatelessWidget {
                 width: 9,
                 height: 9,
                 decoration: BoxDecoration(
-                  color: AppColors.marginCrimson,
+                  color: showGreenDot
+                      ? AppColors.penGreen
+                      : AppColors.marginCrimson,
                   shape: BoxShape.circle,
                   border: Border.all(color: AppColors.inkNavy, width: 1.5),
                 ),
@@ -614,6 +641,101 @@ class _NotebookIconPainter extends CustomPainter {
           ..lineTo(cx - r * 0.10, cy + r * 0.40)
           ..close();
         canvas.drawPath(pencil, stroke);
+      case NotebookIconType.micOn:
+      case NotebookIconType.micOff:
+        final micBody = RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset(cx, cy - r * 0.16),
+            width: r * 0.58,
+            height: r * 0.88,
+          ),
+          Radius.circular(r * 0.29),
+        );
+        canvas.drawRRect(micBody, stroke);
+        canvas.drawArc(
+          Rect.fromCenter(
+            center: Offset(cx, cy - r * 0.08),
+            width: r * 1.02,
+            height: r * 0.96,
+          ),
+          0.12,
+          math.pi - 0.24,
+          false,
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(cx, cy + r * 0.40),
+          Offset(cx, cy + r * 0.72),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(cx - r * 0.34, cy + r * 0.72),
+          Offset(cx + r * 0.34, cy + r * 0.72),
+          stroke,
+        );
+        if (type == NotebookIconType.micOff) {
+          final slash = Paint()
+            ..color = AppColors.warningRed
+            ..strokeWidth = 2.3
+            ..strokeCap = StrokeCap.round
+            ..style = PaintingStyle.stroke;
+          canvas.drawLine(
+            Offset(cx - r * 0.68, cy + r * 0.68),
+            Offset(cx + r * 0.68, cy - r * 0.68),
+            slash,
+          );
+        }
+      case NotebookIconType.speakerOn:
+      case NotebookIconType.speakerOff:
+        final body = Path()
+          ..moveTo(cx - r * 0.68, cy - r * 0.24)
+          ..lineTo(cx - r * 0.34, cy - r * 0.24)
+          ..lineTo(cx + r * 0.06, cy - r * 0.60)
+          ..lineTo(cx + r * 0.06, cy + r * 0.60)
+          ..lineTo(cx - r * 0.34, cy + r * 0.24)
+          ..lineTo(cx - r * 0.68, cy + r * 0.24)
+          ..close();
+        canvas.drawPath(body, stroke);
+        if (type == NotebookIconType.speakerOn) {
+          canvas.drawArc(
+            Rect.fromCenter(
+              center: Offset(cx + r * 0.08, cy),
+              width: r * 0.68,
+              height: r * 0.80,
+            ),
+            -0.65,
+            1.30,
+            false,
+            stroke,
+          );
+          canvas.drawArc(
+            Rect.fromCenter(
+              center: Offset(cx + r * 0.08, cy),
+              width: r * 1.12,
+              height: r * 1.24,
+            ),
+            -0.65,
+            1.30,
+            false,
+            stroke,
+          );
+        } else {
+          final slash = Paint()
+            ..color = AppColors.warningRed
+            ..strokeWidth = 2.3
+            ..strokeCap = StrokeCap.round
+            ..style = PaintingStyle.stroke;
+          canvas.drawLine(
+            Offset(cx + r * 0.24, cy - r * 0.32),
+            Offset(cx + r * 0.76, cy + r * 0.32),
+            slash,
+          );
+          canvas.drawLine(
+            Offset(cx + r * 0.76, cy - r * 0.32),
+            Offset(cx + r * 0.24, cy + r * 0.32),
+            slash,
+          );
+        }
     }
   }
 
@@ -831,33 +953,36 @@ Future<String?> showPlayerNameDialog(
   Future<void> Function(String)? onSaveName,
   Future<void> Function()? onSignOut,
   Future<void> Function()? onDevTopUp,
+  Future<void> Function()? onLeaveVoice,
 }) {
   final current = PlayerSessionStore.playerName.value.trim();
   final controller = TextEditingController(
     text: current == 'Guest' && !showSignOut ? '' : current,
   );
+  final ValueNotifier<int> versionTapCount = ValueNotifier<int>(0);
   return showNotebookStageDialog<String>(
     context: context,
     builder: (ctx) => Stack(
       children: [
         Positioned(
-          left: showSignOut ? 212 : 232,
-          top: showSignOut ? 64 : 90,
-          width: showSignOut ? 420 : 380,
-          height: showSignOut ? 262 : 210,
+          left: showSignOut ? 202 : 232,
+          top: showSignOut ? 34 : 90,
+          width: showSignOut ? 440 : 380,
+          height: showSignOut ? 322 : 210,
           child: NotebookCard(
             backgroundColor: AppColors.cardWhite,
             shadowOffset: const Offset(4, 6),
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
                   title,
                   style: GoogleFonts.kalam(
-                    fontSize: 23,
+                    fontSize: 22,
                     fontWeight: FontWeight.w800,
                     color: AppColors.inkNavy,
+                    height: 1.0,
                   ),
                 ),
                 Column(
@@ -877,7 +1002,7 @@ Future<String?> showPlayerNameDialog(
                         ),
                       ),
                     Container(
-                      height: 46,
+                      height: 44,
                       decoration: BoxDecoration(
                         color: AppColors.notebookPaper,
                         borderRadius: BorderRadius.circular(14),
@@ -972,12 +1097,57 @@ Future<String?> showPlayerNameDialog(
                     ),
                   ],
                 ),
-                if (showSignOut)
+                if (showSignOut) ...[
+                  ValueListenableBuilder<bool>(
+                    valueListenable: DevMode.unlocked,
+                    builder: (context, isUnlocked, _) {
+                      if (!isUnlocked) return const SizedBox.shrink();
+                      return ValueListenableBuilder<bool>(
+                        valueListenable: DevMode.enabled,
+                        builder: (context, isDevOn, _) {
+                          return Container(
+                            height: 44,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: AppColors.notebookPaper,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isDevOn
+                                    ? AppColors.warningRed
+                                    : AppColors.inkNavy.withValues(alpha: 0.35),
+                                width: 1.6,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Developer mode',
+                                  style: GoogleFonts.kalam(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: isDevOn
+                                        ? AppColors.warningRed
+                                        : AppColors.inkNavy,
+                                  ),
+                                ),
+                                Switch(
+                                  value: isDevOn,
+                                  activeThumbColor: AppColors.warningRed,
+                                  onChanged: DevMode.setEnabled,
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       NotebookCard(
-                        width: 108,
+                        width: 120,
                         height: 44,
                         backgroundColor: AppColors.cardWhite,
                         borderColor: AppColors.warningRed,
@@ -986,6 +1156,7 @@ Future<String?> showPlayerNameDialog(
                         onTap: () async {
                           final navigator = Navigator.of(context);
                           Navigator.of(ctx).pop();
+                          await (onLeaveVoice ?? VoiceService.instance.leaveVoice)();
                           PlayerSessionStore.clear();
                           await (onSignOut ?? GoogleAuthHelper.signOut)();
                           if (!navigator.mounted) return;
@@ -1008,42 +1179,9 @@ Future<String?> showPlayerNameDialog(
                         ),
                       ),
                       if (kDebugMode) ...[
-                        const SizedBox(width: 8),
-                        ValueListenableBuilder<bool>(
-                          valueListenable: DevModeStore.enabled,
-                          builder: (context, isDevOn, _) {
-                            return NotebookCard(
-                              width: 96,
-                              height: 44,
-                              hatch: isDevOn
-                                  ? NotebookHatchStyle.yellow
-                                  : NotebookHatchStyle.none,
-                              backgroundColor: AppColors.cardWhite,
-                              borderColor: isDevOn
-                                  ? AppColors.warningRed
-                                  : AppColors.inkNavy,
-                              borderWidth: 2.0,
-                              shadowOffset: const Offset(2, 2),
-                              onTap: DevModeStore.toggle,
-                              child: Center(
-                                child: Text(
-                                  isDevOn ? 'DEV: ON' : 'DEV: OFF',
-                                  style: GoogleFonts.kalam(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w900,
-                                    color: isDevOn
-                                        ? AppColors.warningRed
-                                        : AppColors.captionGrey,
-                                    height: 1.0,
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 10),
                         NotebookCard(
-                          width: 138,
+                          width: 148,
                           height: 44,
                           hatch: NotebookHatchStyle.yellow,
                           borderColor: AppColors.warningRed,
@@ -1085,6 +1223,36 @@ Future<String?> showPlayerNameDialog(
                       ],
                     ],
                   ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      final unlockedNow = DevMode.registerVersionTap(
+                        versionTapCount,
+                      );
+                      if (unlockedNow && context.mounted) {
+                        showNotebookSnackBar(
+                          context,
+                          'Developer options unlocked',
+                        );
+                      }
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        kAppVersionLabel,
+                        style: GoogleFonts.caveat(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.captionGrey,
+                          height: 1.0,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1109,6 +1277,9 @@ class TopBar extends StatelessWidget {
   final Future<void> Function()? onDevTopUp;
   final bool showBellDot;
   final bool flashLowBalance;
+  final String? voiceRoomId;
+  final VoiceService? voiceService;
+  final bool showVoiceControls;
 
   const TopBar({
     super.key,
@@ -1125,6 +1296,9 @@ class TopBar extends StatelessWidget {
     this.onDevTopUp,
     this.showBellDot = true,
     this.flashLowBalance = false,
+    this.voiceRoomId,
+    this.voiceService,
+    this.showVoiceControls = false,
   });
 
   Stream<UserProfile?>? _resolveProfileStream() {
@@ -1238,7 +1412,43 @@ class TopBar extends StatelessWidget {
                         flashLowBalance: flashLowBalance,
                         onTap: () => _openLedger(context, liveProfile),
                       ),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: DevMode.enabled,
+                        builder: (context, isDevOn, _) {
+                          if (!isDevOn) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: NotebookCard(
+                              height: 30,
+                              hatch: NotebookHatchStyle.yellow,
+                              borderColor: AppColors.warningRed,
+                              borderWidth: 1.8,
+                              shadowOffset: const Offset(1, 2),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Center(
+                                child: Text(
+                                  'DEV',
+                                  style: GoogleFonts.kalam(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w900,
+                                    color: AppColors.warningRed,
+                                    height: 1.0,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                       const Spacer(),
+                      if (showVoiceControls || voiceRoomId != null)
+                        _TopBarVoiceButtons(
+                          roomId: voiceRoomId,
+                          playerName: displayName,
+                          voiceService: voiceService ?? VoiceService.instance,
+                        ),
                       NotebookIconButton(
                         icon: NotebookIconType.settings,
                         tooltip: 'Settings',
@@ -1785,7 +1995,7 @@ class TableLayout extends StatelessWidget {
 }
 
 /// Standardized seat card used around `TableLayout`.
-class TableSeatCard extends StatelessWidget {
+class TableSeatCard extends StatefulWidget {
   final String name;
   final String? badgeText;
   final Color badgeColor;
@@ -1795,7 +2005,10 @@ class TableSeatCard extends StatelessWidget {
   final Color borderColor;
   final double borderWidth;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final bool isEmpty;
+  final bool isSpeaking;
+  final bool showMicOff;
 
   const TableSeatCard({
     super.key,
@@ -1808,12 +2021,54 @@ class TableSeatCard extends StatelessWidget {
     this.borderColor = AppColors.inkNavy,
     this.borderWidth = 2.5,
     this.onTap,
+    this.onLongPress,
     this.isEmpty = false,
+    this.isSpeaking = false,
+    this.showMicOff = false,
   });
 
   @override
+  State<TableSeatCard> createState() => _TableSeatCardState();
+}
+
+class _TableSeatCardState extends State<TableSeatCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseController;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    );
+    if (widget.isSpeaking) {
+      _pulseController.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant TableSeatCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isSpeaking != oldWidget.isSpeaking) {
+      if (widget.isSpeaking) {
+        _pulseController.repeat(reverse: true);
+      } else {
+        _pulseController.stop();
+        _pulseController.value = 0.0;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (isEmpty) {
+    if (widget.isEmpty) {
       return NotebookCard(
         backgroundColor: AppColors.notebookPaper.withValues(alpha: 0.72),
         borderColor: AppColors.inkNavy.withValues(alpha: 0.35),
@@ -1822,7 +2077,7 @@ class TableSeatCard extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Center(
           child: Text(
-            name,
+            widget.name,
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -1836,71 +2091,118 @@ class TableSeatCard extends StatelessWidget {
       );
     }
 
-    return NotebookCard(
-      hatch: hatch,
-      backgroundColor: backgroundColor,
-      borderColor: borderColor,
-      borderWidth: borderWidth,
-      shadowOffset: const Offset(2, 3),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      onTap: onTap,
-      child: Center(
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (badgeText != null && badgeText!.isNotEmpty) ...[
-                Text(
-                  badgeText!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.kalam(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: badgeColor,
-                    height: 1.0,
+    final Widget card = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        NotebookCard(
+          hatch: widget.hatch,
+          backgroundColor: widget.backgroundColor,
+          borderColor: widget.isSpeaking
+              ? AppColors.penGreen
+              : widget.borderColor,
+          borderWidth: widget.isSpeaking ? 3.0 : widget.borderWidth,
+          shadowOffset: const Offset(2, 3),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (widget.badgeText != null &&
+                      widget.badgeText!.isNotEmpty) ...[
+                    Text(
+                      widget.badgeText!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.kalam(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: widget.badgeColor,
+                        height: 1.0,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                  ],
+                  Text(
+                    widget.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.patrickHand(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.inkNavy,
+                      height: 1.05,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-              ],
-              Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: GoogleFonts.patrickHand(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.inkNavy,
-                  height: 1.05,
-                ),
+                  if (widget.subtitle != null &&
+                      widget.subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 1),
+                    Text(
+                      widget.subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.caveat(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.captionGrey,
+                        height: 1.0,
+                      ),
+                    ),
+                  ],
+                ],
               ),
-              if (subtitle != null && subtitle!.isNotEmpty) ...[
-                const SizedBox(height: 1),
-                Text(
-                  subtitle!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.caveat(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.captionGrey,
-                    height: 1.0,
-                  ),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
-      ),
+        if (widget.showMicOff)
+          Positioned(
+            top: 4,
+            right: 5,
+            child: IgnorePointer(
+              child: SizedBox(
+                width: 13,
+                height: 13,
+                child: CustomPaint(
+                  painter: _NotebookIconPainter(NotebookIconType.micOff),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+
+    if (!widget.isSpeaking) return card;
+
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (context, child) {
+        final double glowAlpha = 0.28 + (_pulseController.value * 0.45);
+        return Container(
+          decoration: BoxDecoration(
+            borderRadius: NotebookCard.irregularCorners,
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.penGreen.withValues(alpha: glowAlpha),
+                blurRadius: 6 + (_pulseController.value * 5),
+                spreadRadius: 2 + (_pulseController.value * 2),
+              ),
+            ],
+          ),
+          child: child,
+        );
+      },
+      child: card,
     );
   }
 }
 
-/// Top-center floating debug pill shown ONLY when `kDebugMode` is true.
+/// Top-center or bottom-left floating debug pill shown when [DevMode.enabled] is true.
 class FloatingDebugChip extends StatelessWidget {
   final Widget child;
 
@@ -1908,28 +2210,33 @@ class FloatingDebugChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!kDebugMode) return const SizedBox.shrink();
-    return Container(
-      height: 34,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-      decoration: BoxDecoration(
-        color: AppColors.cardWhite,
-        borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: AppColors.warningRed, width: 2.0),
-        boxShadow: const [
-          BoxShadow(
-            color: AppColors.navyShadow15,
-            blurRadius: 0,
-            offset: Offset(2, 3),
+    return ValueListenableBuilder<bool>(
+      valueListenable: DevMode.enabled,
+      builder: (context, isDevOn, _) {
+        if (!isDevOn) return const SizedBox.shrink();
+        return Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          decoration: BoxDecoration(
+            color: AppColors.cardWhite,
+            borderRadius: BorderRadius.circular(17),
+            border: Border.all(color: AppColors.warningRed, width: 2.0),
+            boxShadow: const [
+              BoxShadow(
+                color: AppColors.navyShadow15,
+                blurRadius: 0,
+                offset: Offset(2, 3),
+              ),
+            ],
           ),
-        ],
-      ),
-      child: child,
+          child: child,
+        );
+      },
     );
   }
 }
 
-/// Clickable `DEV: ON / OFF` pill shown ONLY when `kDebugMode` is true.
+/// Clickable `DEV: ON / OFF` pill shown when [DevMode.unlocked] is true.
 class DevToggleChip extends StatelessWidget {
   final String? suffix;
   final Widget? trailing;
@@ -1938,10 +2245,10 @@ class DevToggleChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!kDebugMode) return const SizedBox.shrink();
     return ValueListenableBuilder<bool>(
-      valueListenable: DevModeStore.enabled,
+      valueListenable: DevMode.enabled,
       builder: (context, isDevOn, _) {
+        if (!isDevOn) return const SizedBox.shrink();
         return FloatingDebugChip(
           child: FittedBox(
             fit: BoxFit.scaleDown,
@@ -2125,4 +2432,308 @@ void showNotebookSnackBar(
         duration: const Duration(seconds: 3),
       ),
     );
+}
+
+class _TopBarVoiceButtons extends StatelessWidget {
+  final String? roomId;
+  final String playerName;
+  final VoiceService voiceService;
+
+  const _TopBarVoiceButtons({
+    required this.roomId,
+    required this.playerName,
+    required this.voiceService,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: voiceService,
+      builder: (context, _) {
+        final bool joined = voiceService.isJoined;
+        final bool micOn = joined && voiceService.micEnabled;
+        final bool speakerOn = voiceService.speakerEnabled;
+
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            NotebookIconButton(
+              icon: micOn ? NotebookIconType.micOn : NotebookIconType.micOff,
+              hatch: micOn
+                  ? NotebookHatchStyle.green
+                  : (joined
+                        ? NotebookHatchStyle.yellow
+                        : NotebookHatchStyle.none),
+              borderColor: (joined && !micOn)
+                  ? AppColors.warningRed
+                  : AppColors.inkNavy,
+              showGreenDot: micOn,
+              tooltip: !joined
+                  ? 'Join voice chat'
+                  : (micOn
+                        ? 'Mic live (tap to mute, hold for peers)'
+                        : 'Mic muted (tap to unmute, hold for peers)'),
+              onTap: () async {
+                if (voiceService.isJoining) return;
+                if (!voiceService.isJoined) {
+                  final targetRoomId = roomId;
+                  if (targetRoomId == null || targetRoomId.isEmpty) return;
+                  try {
+                    await voiceService.joinVoice(
+                      targetRoomId,
+                      playerName: playerName,
+                    );
+                    await voiceService.setMicEnabled(true);
+                  } on VoicePermissionException catch (e) {
+                    if (context.mounted) {
+                      showNotebookSnackBar(context, e.message, isError: true);
+                    }
+                  } catch (_) {
+                    if (context.mounted) {
+                      showNotebookSnackBar(
+                        context,
+                        'Microphone permission needed. Enable it in system settings.',
+                        isError: true,
+                      );
+                    }
+                  }
+                } else {
+                  await voiceService.setMicEnabled(!voiceService.micEnabled);
+                }
+              },
+              onLongPress: joined
+                  ? () => showVoiceParticipantsDialog(
+                      context,
+                      voiceService: voiceService,
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 8),
+            NotebookIconButton(
+              icon: speakerOn
+                  ? NotebookIconType.speakerOn
+                  : NotebookIconType.speakerOff,
+              hatch: (joined && speakerOn)
+                  ? NotebookHatchStyle.blue
+                  : NotebookHatchStyle.none,
+              borderColor: speakerOn ? AppColors.inkNavy : AppColors.warningRed,
+              tooltip: speakerOn
+                  ? 'Speaker on (tap to mute)'
+                  : 'Speaker muted (tap to unmute)',
+              onTap: () async {
+                await voiceService.setSpeakerEnabled(
+                  !voiceService.speakerEnabled,
+                );
+              },
+            ),
+            const SizedBox(width: 8),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Dialog opened on long-press of the mic button or a remote seat to mute peers
+/// individually or leave the voice channel.
+Future<void> showVoiceParticipantsDialog(
+  BuildContext context, {
+  required VoiceService voiceService,
+}) {
+  return showNotebookStageDialog<void>(
+    context: context,
+    builder: (ctx) => Stack(
+      children: [
+        Positioned(
+          left: 202,
+          top: 46,
+          width: 440,
+          height: 298,
+          child: NotebookCard(
+            backgroundColor: AppColors.cardWhite,
+            shadowOffset: const Offset(4, 6),
+            padding: const EdgeInsets.all(14),
+            child: AnimatedBuilder(
+              animation: voiceService,
+              builder: (context, _) {
+                final peers = voiceService.peers.values.toList();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'VOICE CHAT PEERS',
+                          style: GoogleFonts.kalam(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.inkNavy,
+                          ),
+                        ),
+                        NotebookIconButton(
+                          icon: NotebookIconType.close,
+                          onTap: () => Navigator.of(ctx).pop(),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: peers.isEmpty
+                          ? Center(
+                              child: Text(
+                                'No other players in voice yet.',
+                                style: GoogleFonts.caveat(
+                                  fontSize: 18,
+                                  color: AppColors.captionGrey,
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: peers.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 6),
+                              itemBuilder: (context, idx) {
+                                final peer = peers[idx];
+                                final bool peerMuted = voiceService.isPeerMuted(
+                                  peer.uid,
+                                );
+                                return NotebookCard(
+                                  height: 44,
+                                  hatch: peerMuted
+                                      ? NotebookHatchStyle.none
+                                      : NotebookHatchStyle.green,
+                                  borderWidth: 1.8,
+                                  shadowOffset: const Offset(1, 2),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  onTap: () =>
+                                      voiceService.togglePeerMuted(peer.uid),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          peer.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: GoogleFonts.patrickHand(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.inkNavy,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        peerMuted
+                                            ? 'MUTED (TAP)'
+                                            : (peer.micOn
+                                                  ? 'LIVE (TAP MUTE)'
+                                                  : 'MIC OFF (TAP MUTE)'),
+                                        style: GoogleFonts.kalam(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: peerMuted
+                                              ? AppColors.warningRed
+                                              : AppColors.inkNavy,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    const SizedBox(height: 8),
+                    NotebookCard(
+                      height: 44,
+                      backgroundColor: AppColors.cardWhite,
+                      borderColor: AppColors.warningRed,
+                      borderWidth: 2.0,
+                      onTap: () async {
+                        Navigator.of(ctx).pop();
+                        await voiceService.leaveVoice();
+                      },
+                      child: Center(
+                        child: Text(
+                          'Leave voice',
+                          style: GoogleFonts.kalam(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.warningRed,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Compact voice peer connection state line visible when [DevMode.enabled] is true.
+class VoiceDebugLine extends StatelessWidget {
+  final VoiceService? voiceService;
+
+  const VoiceDebugLine({super.key, this.voiceService});
+
+  @override
+  Widget build(BuildContext context) {
+    final service = voiceService ?? VoiceService.instance;
+    return ValueListenableBuilder<bool>(
+      valueListenable: DevMode.enabled,
+      builder: (context, isDevOn, _) {
+        if (!isDevOn) return const SizedBox.shrink();
+        return Positioned(
+          right: 14,
+          bottom: 8,
+          child: AnimatedBuilder(
+            animation: service,
+            builder: (context, _) {
+              return Container(
+                height: 28,
+                constraints: const BoxConstraints(maxWidth: 320),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.cardWhite,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.warningRed, width: 1.6),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: AppColors.navyShadow15,
+                      blurRadius: 0,
+                      offset: Offset(1, 2),
+                    ),
+                  ],
+                ),
+                child: Align(
+                  widthFactor: 1.0,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    service.peerDebugSummary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.patrickHand(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.inkNavy,
+                      height: 1.1,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
 }

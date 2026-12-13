@@ -1,6 +1,7 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -8,8 +9,10 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/economy.dart';
 import '../models/user_profile.dart';
 import '../services/room_service.dart';
+import '../services/voice_service.dart';
 import '../services/wallet_service.dart';
 import '../utils/app_theme.dart';
+import '../utils/dev_mode.dart';
 import '../widgets/notebook_stage.dart';
 import 'game_screen.dart';
 
@@ -22,6 +25,7 @@ class RoomLobbyScreen extends StatefulWidget {
   final Stream<QuerySnapshot<Map<String, dynamic>>>? playersStream;
   final Stream<UserProfile?>? profileStream;
   final String? currentUserIdOverride;
+  final VoiceService? voiceService;
 
   const RoomLobbyScreen({
     super.key,
@@ -32,6 +36,7 @@ class RoomLobbyScreen extends StatefulWidget {
     this.playersStream,
     this.profileStream,
     this.currentUserIdOverride,
+    this.voiceService,
   });
 
   @override
@@ -52,6 +57,22 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
 
   WalletService get _walletService =>
       widget.walletService ?? (_lazyWalletService ??= FirestoreWalletService());
+
+  VoiceService get _voiceService =>
+      widget.voiceService ?? VoiceService.instance;
+
+  @override
+  void dispose() {
+    if (!_navigatedToGame) {
+      unawaited(_voiceService.leaveVoice());
+    }
+    super.dispose();
+  }
+
+  void _leaveToLobby() {
+    unawaited(_voiceService.leaveVoice());
+    Navigator.of(context).pop();
+  }
 
   String? get _currentUserId {
     if (widget.currentUserIdOverride != null) {
@@ -139,11 +160,10 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
   }
 
   Future<void> _addSamplePlayers() async {
-    if (!kDebugMode || _isAddingSamples) return;
+    if (!DevMode.isEnabled || _isAddingSamples) return;
     setState(() => _isAddingSamples = true);
     try {
       await _roomService.addSamplePlayers(roomId: widget.roomId);
-      await _walletService.payEntryAndReady(roomId: widget.roomId);
     } catch (e) {
       if (!mounted) return;
       showNotebookSnackBar(
@@ -171,7 +191,9 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
             children: [
               TopBar(
                 profileStream: widget.profileStream,
-                onBack: () => Navigator.of(context).pop(),
+                voiceRoomId: widget.roomId,
+                voiceService: _voiceService,
+                onBack: _leaveToLobby,
               ),
               Center(
                 child: Text(
@@ -199,7 +221,10 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
             if (!mounted) return;
             Navigator.of(context).pushReplacement(
               MaterialPageRoute(
-                builder: (_) => GameScreen(roomId: widget.roomId),
+                builder: (_) => GameScreen(
+                  roomId: widget.roomId,
+                  voiceService: _voiceService,
+                ),
               ),
             );
           });
@@ -241,6 +266,7 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                       currentPlayerId: myUid,
                     );
 
+                final bool devSamplePaid = DevMode.isEnabled;
                 bool myReady = false;
                 bool myPaid = false;
                 int readyCount = 0;
@@ -250,7 +276,7 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                   final bool r = data['isReady'] == true;
                   final bool p =
                       data['paid'] == true ||
-                      (kDebugMode && doc.id.startsWith('sample_'));
+                      (devSamplePaid && doc.id.startsWith('sample_'));
                   if (r) readyCount++;
                   if (p) paidCount++;
                   if (myUid != null && doc.id == myUid) {
@@ -288,7 +314,7 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                     final bool pReady = data['isReady'] == true;
                     final bool pPaid =
                         data['paid'] == true ||
-                        (kDebugMode && doc.id.startsWith('sample_'));
+                        (DevMode.isEnabled && doc.id.startsWith('sample_'));
                     final bool pIsHost = hostId != null && doc.id == hostId;
                     final bool pIsMe = myUid != null && doc.id == myUid;
                     final bool pDone = pReady && pPaid;
@@ -331,17 +357,48 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                       }
                     }
 
-                    seatWidgets[slot] = TableSeatCard(
-                      name: pName,
-                      badgeText: badge,
-                      badgeColor: badgeColor,
-                      subtitle: subtitle,
-                      hatch: pDone
-                          ? NotebookHatchStyle.green
-                          : (pIsMe
-                                ? NotebookHatchStyle.blue
-                                : NotebookHatchStyle.none),
-                      onTap: seatOnTap,
+                    seatWidgets[slot] = AnimatedBuilder(
+                      animation: _voiceService,
+                      builder: (context, _) {
+                        final bool isSpeaking =
+                            _voiceService.isSpeaking[doc.id] == true;
+                        final bool showMicOff =
+                            !_voiceService.isPeerMicOn(doc.id);
+                        final bool canMutePeer =
+                            !pIsMe &&
+                            _voiceService.isJoined &&
+                            _voiceService.isPeerInVoice(doc.id);
+                        return TableSeatCard(
+                          name: pName,
+                          badgeText: badge,
+                          badgeColor: badgeColor,
+                          subtitle: subtitle,
+                          hatch: pDone
+                              ? NotebookHatchStyle.green
+                              : (pIsMe
+                                    ? NotebookHatchStyle.blue
+                                    : NotebookHatchStyle.none),
+                          isSpeaking: isSpeaking,
+                          showMicOff: showMicOff,
+                          onTap: seatOnTap,
+                          onLongPress: canMutePeer
+                              ? () {
+                                  unawaited(
+                                    _voiceService.togglePeerMuted(doc.id),
+                                  );
+                                  final nowMuted = !_voiceService.isPeerMuted(
+                                    doc.id,
+                                  );
+                                  showNotebookSnackBar(
+                                    context,
+                                    nowMuted
+                                        ? 'Muted $pName'
+                                        : 'Unmuted $pName',
+                                  );
+                                }
+                              : null,
+                        );
+                      },
                     );
                   }
                 }
@@ -351,7 +408,9 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                     TopBar(
                       profileStream: widget.profileStream,
                       flashLowBalance: flashLow,
-                      onBack: () => Navigator.of(context).pop(),
+                      voiceRoomId: widget.roomId,
+                      voiceService: _voiceService,
+                      onBack: _leaveToLobby,
                     ),
                     TableLayout(
                       tableHatch: NotebookHatchStyle.yellow,
@@ -530,65 +589,65 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                       ),
                       seatWidgets: seatWidgets,
                     ),
-                    if (kDebugMode)
-                      Positioned(
-                        left: 56,
-                        bottom: 10,
-                        child: ValueListenableBuilder<bool>(
-                          valueListenable: DevModeStore.enabled,
-                          builder: (context, isDevOn, _) {
-                            if (!isDevOn) return const SizedBox.shrink();
-                            if (playerDocs.length < 6) {
-                              return NotebookCard(
-                                width: 210,
-                                height: 44,
-                                backgroundColor: AppColors.cardWhite,
-                                borderColor: AppColors.warningRed,
-                                onTap: _isAddingSamples
-                                    ? null
-                                    : _addSamplePlayers,
-                                child: Center(
-                                  child: Text(
-                                    _isAddingSamples
-                                        ? 'ADDING SAMPLES...'
-                                        : 'DEV: ADD 5 SAMPLE PLAYERS',
-                                    style: GoogleFonts.kalam(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.warningRed,
-                                    ),
+                    Positioned(
+                      left: 56,
+                      bottom: 10,
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: DevMode.enabled,
+                        builder: (context, isDevOn, _) {
+                          if (!isDevOn) return const SizedBox.shrink();
+                          if (playerDocs.length < 6) {
+                            return NotebookCard(
+                              width: 210,
+                              height: 44,
+                              backgroundColor: AppColors.cardWhite,
+                              borderColor: AppColors.warningRed,
+                              onTap: _isAddingSamples
+                                  ? null
+                                  : _addSamplePlayers,
+                              child: Center(
+                                child: Text(
+                                  _isAddingSamples
+                                      ? 'ADDING SAMPLES...'
+                                      : 'ADD 5 SAMPLE PLAYERS',
+                                  style: GoogleFonts.kalam(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.warningRed,
                                   ),
                                 ),
-                              );
-                            }
-                            if (isHost && !myPaidAndReady) {
-                              return NotebookCard(
-                                width: 176,
-                                height: 44,
-                                backgroundColor: AppColors.cardWhite,
-                                borderColor: AppColors.warningRed,
-                                enabled: !_isTogglingReady && canAfford,
-                                onTap: (!_isTogglingReady && canAfford)
-                                    ? () => _toggleReadyAndEscrow(false)
-                                    : null,
-                                child: Center(
-                                  child: Text(
-                                    canAfford
-                                        ? 'DEV: PAY & READY HOST'
-                                        : 'NOT ENOUGH POINTS',
-                                    style: GoogleFonts.kalam(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.warningRed,
-                                    ),
+                              ),
+                            );
+                          }
+                          if (isHost && !myPaidAndReady) {
+                            return NotebookCard(
+                              width: 176,
+                              height: 44,
+                              backgroundColor: AppColors.cardWhite,
+                              borderColor: AppColors.warningRed,
+                              enabled: !_isTogglingReady && canAfford,
+                              onTap: (!_isTogglingReady && canAfford)
+                                  ? () => _toggleReadyAndEscrow(false)
+                                  : null,
+                              child: Center(
+                                child: Text(
+                                  canAfford
+                                      ? 'MARK HOST READY'
+                                      : 'NOT ENOUGH POINTS',
+                                  style: GoogleFonts.kalam(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.warningRed,
                                   ),
                                 ),
-                              );
-                            }
-                            return const SizedBox.shrink();
-                          },
-                        ),
+                              ),
+                            );
+                          }
+                          return const SizedBox.shrink();
+                        },
                       ),
+                    ),
+                    VoiceDebugLine(voiceService: _voiceService),
                   ],
                 );
               },

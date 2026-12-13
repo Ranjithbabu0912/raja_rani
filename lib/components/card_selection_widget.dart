@@ -1,12 +1,13 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../models/game_role.dart';
 import '../services/room_service.dart';
+import '../services/voice_service.dart';
 import '../utils/app_theme.dart';
 import '../widgets/handdrawn_components.dart';
 
@@ -18,6 +19,8 @@ class CardSelectionWidget extends StatefulWidget {
   final String? currentUserId;
   final Widget? floatingDebugChip;
   final RoomService? roomService;
+  final VoiceService? voiceService;
+  final VoidCallback? onBack;
   final void Function(String playerName, String role, int points)? onRevealRole;
 
   const CardSelectionWidget({
@@ -28,6 +31,8 @@ class CardSelectionWidget extends StatefulWidget {
     required this.currentUserId,
     this.floatingDebugChip,
     this.roomService,
+    this.voiceService,
+    this.onBack,
     this.onRevealRole,
   });
 
@@ -42,6 +47,9 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
 
   RoomService get _roomService =>
       widget.roomService ?? (_lazyRoomService ??= RoomService());
+
+  VoiceService get _voiceService =>
+      widget.voiceService ?? VoiceService.instance;
 
   Map<String, dynamic> get _cardSelections {
     final raw = widget.roomData['cardSelections'];
@@ -266,15 +274,39 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
         final bool picked = _playerHasPicked(doc.id, data, selections);
         final bool isMe = myUid != null && doc.id == myUid;
 
-        seatWidgets[slot] = TableSeatCard(
-          name: name,
-          badgeText: picked ? 'PICKED ✓' : (isMe ? 'PICK CHIT' : 'READY'),
-          badgeColor: picked ? AppColors.penGreen : AppColors.inkNavy,
-          subtitle: picked ? 'picked' : 'player ready',
-          hatch: picked
-              ? NotebookHatchStyle.green
-              : (isMe ? NotebookHatchStyle.blue : NotebookHatchStyle.none),
-          onTap: (isMe && picked) ? () => _openSecretRoleModal(doc.id) : null,
+        seatWidgets[slot] = AnimatedBuilder(
+          animation: _voiceService,
+          builder: (context, _) {
+            final bool isSpeaking =
+                _voiceService.isSpeaking[doc.id] == true;
+            final bool showMicOff = !_voiceService.isPeerMicOn(doc.id);
+            final bool canMutePeer =
+                !isMe &&
+                _voiceService.isJoined &&
+                _voiceService.isPeerInVoice(doc.id);
+            return TableSeatCard(
+              name: name,
+              badgeText: picked ? 'PICKED ✓' : (isMe ? 'PICK CHIT' : 'READY'),
+              badgeColor: picked ? AppColors.penGreen : AppColors.inkNavy,
+              subtitle: picked ? 'picked' : 'player ready',
+              hatch: picked
+                  ? NotebookHatchStyle.green
+                  : (isMe ? NotebookHatchStyle.blue : NotebookHatchStyle.none),
+              isSpeaking: isSpeaking,
+              showMicOff: showMicOff,
+              onTap: (isMe && picked) ? () => _openSecretRoleModal(doc.id) : null,
+              onLongPress: canMutePeer
+                  ? () {
+                      unawaited(_voiceService.togglePeerMuted(doc.id));
+                      final nowMuted = !_voiceService.isPeerMuted(doc.id);
+                      showNotebookSnackBar(
+                        context,
+                        nowMuted ? 'Muted $name' : 'Unmuted $name',
+                      );
+                    }
+                  : null,
+            );
+          },
         );
       }
     }
@@ -289,9 +321,19 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
     ];
 
     return NotebookStage(
-      floatingDebugChip: kDebugMode ? widget.floatingDebugChip : null,
+      floatingDebugChip: widget.floatingDebugChip,
+      debugChipAtBottomLeft: true,
       children: [
-        TopBar(onBack: () => Navigator.of(context).pop()),
+        TopBar(
+          voiceRoomId: widget.roomId,
+          voiceService: _voiceService,
+          onBack:
+              widget.onBack ??
+              () {
+                unawaited(_voiceService.leaveVoice());
+                Navigator.of(context).pop();
+              },
+        ),
         TableLayout(
           tableHatch: NotebookHatchStyle.blue,
           tableChild: Column(
@@ -355,6 +397,7 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
           ),
           seatWidgets: seatWidgets,
         ),
+        VoiceDebugLine(voiceService: _voiceService),
       ],
     );
   }

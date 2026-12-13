@@ -1,8 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -12,8 +12,10 @@ import '../models/game_role.dart';
 import '../models/user_profile.dart';
 import '../services/room_service.dart';
 import '../services/user_profile_service.dart';
+import '../services/voice_service.dart';
 import '../services/wallet_service.dart';
 import '../utils/app_theme.dart';
+import '../utils/dev_mode.dart';
 import '../widgets/handdrawn_components.dart';
 import 'lobby_screen.dart';
 import 'room_lobby_screen.dart';
@@ -27,6 +29,7 @@ class GameScreen extends StatefulWidget {
   final Stream<QuerySnapshot<Map<String, dynamic>>>? playersStream;
   final Stream<UserProfile?>? profileStream;
   final String? currentUserIdOverride;
+  final VoiceService? voiceService;
 
   const GameScreen({
     super.key,
@@ -37,6 +40,7 @@ class GameScreen extends StatefulWidget {
     this.playersStream,
     this.profileStream,
     this.currentUserIdOverride,
+    this.voiceService,
   });
 
   @override
@@ -46,7 +50,7 @@ class GameScreen extends StatefulWidget {
 class _GameScreenState extends State<GameScreen> {
   RoomService? _lazyRoomService;
   WalletService? _lazyWalletService;
-  bool _isDevTestMode = DevModeStore.isActive;
+  bool _isDevTestMode = DevMode.isEnabled;
   String? _selectedPlayerId;
   bool _isGuessing = false;
   bool _isStartingNextRound = false;
@@ -59,22 +63,26 @@ class _GameScreenState extends State<GameScreen> {
   WalletService get _walletService =>
       widget.walletService ?? (_lazyWalletService ??= FirestoreWalletService());
 
+  VoiceService get _voiceService =>
+      widget.voiceService ?? VoiceService.instance;
+
   @override
   void initState() {
     super.initState();
-    DevModeStore.enabled.addListener(_handleDevModeChanged);
+    DevMode.enabled.addListener(_handleDevModeChanged);
   }
 
   @override
   void dispose() {
-    DevModeStore.enabled.removeListener(_handleDevModeChanged);
+    DevMode.enabled.removeListener(_handleDevModeChanged);
+    unawaited(_voiceService.leaveVoice());
     super.dispose();
   }
 
   void _handleDevModeChanged() {
     if (!mounted) return;
     setState(() {
-      _isDevTestMode = DevModeStore.isActive;
+      _isDevTestMode = DevMode.isEnabled;
       if (!_isDevTestMode) {
         _selectedPlayerId = _authUserId;
       }
@@ -127,7 +135,7 @@ class _GameScreenState extends State<GameScreen> {
   String _resolveActivePlayerId(
     List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
   ) {
-    if (kDebugMode && _isDevTestMode && _selectedPlayerId != null) {
+    if (_isDevTestMode && _selectedPlayerId != null) {
       if (_findPlayerDoc(docs, _selectedPlayerId) != null) {
         return _selectedPlayerId!;
       }
@@ -165,7 +173,7 @@ class _GameScreenState extends State<GameScreen> {
     Map<String, dynamic> roomData,
     List<QueryDocumentSnapshot<Map<String, dynamic>>> playerDocs,
   ) async {
-    if (!kDebugMode || !_isDevTestMode || _isAutoPicking) return;
+    if (!_isDevTestMode || _isAutoPicking) return;
     setState(() => _isAutoPicking = true);
     try {
       final rawSelections = roomData['cardSelections'];
@@ -221,7 +229,7 @@ class _GameScreenState extends State<GameScreen> {
     bool isRoleSelection = false,
     bool isScoreBoard = false,
   }) {
-    if (!kDebugMode || !_isDevTestMode || isScoreBoard) return null;
+    if (!_isDevTestMode || isScoreBoard) return null;
     if (playerDocs.isEmpty && !isRoleSelection) return null;
 
     return FloatingDebugChip(
@@ -251,7 +259,7 @@ class _GameScreenState extends State<GameScreen> {
                       DropdownMenuItem<String>(
                         value: doc.id,
                         child: Text(
-                          (doc.data()['name'] as String?) ?? 'Player',
+                          _formatDevPlayerOption(doc.data()),
                           style: GoogleFonts.patrickHand(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
@@ -387,10 +395,17 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
+  String _formatDevPlayerOption(Map<String, dynamic> data) {
+    final String name = (data['name'] as String?) ?? 'Player';
+    final String role = (data['role'] as String?) ?? '';
+    return role.isNotEmpty ? '$name ($role)' : name;
+  }
+
   Future<void> _handlePlayAgain(String fallbackName) async {
     if (_isCreatingPlayAgain) return;
     setState(() => _isCreatingPlayAgain = true);
     try {
+      await _voiceService.leaveVoice();
       final name = PlayerSessionStore.playerName.value.trim().isNotEmpty
           ? PlayerSessionStore.playerName.value.trim()
           : fallbackName;
@@ -400,7 +415,10 @@ class _GameScreenState extends State<GameScreen> {
       } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => RoomLobbyScreen(roomId: newRoomId)),
+        MaterialPageRoute(
+          builder: (_) =>
+              RoomLobbyScreen(roomId: newRoomId, voiceService: _voiceService),
+        ),
       );
     } catch (_) {
       if (!mounted) return;
@@ -411,6 +429,7 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Future<void> _handleBackToLobby() async {
+    await _voiceService.leaveVoice();
     try {
       await UserProfileService().setActiveRoomId(null);
     } catch (_) {}
@@ -525,7 +544,11 @@ class _GameScreenState extends State<GameScreen> {
         if (roomSnapshot.hasError) {
           return NotebookStage(
             children: [
-              TopBar(onBack: _handleBackToLobby),
+              TopBar(
+                voiceRoomId: widget.roomId,
+                voiceService: _voiceService,
+                onBack: _handleBackToLobby,
+              ),
               Center(
                 child: Text(
                   'Error loading game state.',
@@ -543,7 +566,11 @@ class _GameScreenState extends State<GameScreen> {
         if (roomData == null) {
           return NotebookStage(
             children: [
-              TopBar(onBack: _handleBackToLobby),
+              TopBar(
+                voiceRoomId: widget.roomId,
+                voiceService: _voiceService,
+                onBack: _handleBackToLobby,
+              ),
               Center(
                 child: Text(
                   'Loading table...',
@@ -564,7 +591,11 @@ class _GameScreenState extends State<GameScreen> {
             if (playerDocs.isEmpty) {
               return NotebookStage(
                 children: [
-                  TopBar(onBack: _handleBackToLobby),
+                  TopBar(
+                    voiceRoomId: widget.roomId,
+                    voiceService: _voiceService,
+                    onBack: _handleBackToLobby,
+                  ),
                   Center(
                     child: Text(
                       'Waiting for players...',
@@ -597,6 +628,8 @@ class _GameScreenState extends State<GameScreen> {
                 currentUserId: activePlayerId,
                 floatingDebugChip: debugChip,
                 roomService: widget.roomService,
+                voiceService: _voiceService,
+                onBack: _handleBackToLobby,
                 onRevealRole: (playerName, role, points) {
                   if (!mounted) return;
                   showDialog<void>(
@@ -685,47 +718,87 @@ class _GameScreenState extends State<GameScreen> {
       final bool isTurnHolder = doc.id == currentTurnPlayerId;
       final bool completed = _isRoleCompleted(completedRoles, role);
 
+      final String devRoleSuffix =
+          (_isDevTestMode && role.isNotEmpty) ? ' · $role' : '';
+
+      Widget buildSeat({
+        required String? badgeText,
+        required Color badgeColor,
+        required String? subtitle,
+        NotebookHatchStyle hatch = NotebookHatchStyle.none,
+        Color? backgroundColor,
+        VoidCallback? onTap,
+      }) {
+        return AnimatedBuilder(
+          animation: _voiceService,
+          builder: (context, _) {
+            final bool isSpeaking = _voiceService.isSpeaking[doc.id] == true;
+            final bool showMicOff = !_voiceService.isPeerMicOn(doc.id);
+            final bool canMutePeer =
+                !isSelf &&
+                _voiceService.isJoined &&
+                _voiceService.isPeerInVoice(doc.id);
+            return TableSeatCard(
+              name: name,
+              badgeText: badgeText,
+              badgeColor: badgeColor,
+              subtitle: subtitle,
+              hatch: hatch,
+              backgroundColor: backgroundColor,
+              isSpeaking: isSpeaking,
+              showMicOff: showMicOff,
+              onTap: onTap,
+              onLongPress: canMutePeer
+                  ? () {
+                      unawaited(_voiceService.togglePeerMuted(doc.id));
+                      final nowMuted = !_voiceService.isPeerMuted(doc.id);
+                      showNotebookSnackBar(
+                        context,
+                        nowMuted ? 'Muted $name' : 'Unmuted $name',
+                      );
+                    }
+                  : null,
+            );
+          },
+        );
+      }
+
       if (isSelf) {
-        seatWidgets[slot] = TableSeatCard(
-          name: name,
+        seatWidgets[slot] = buildSeat(
           badgeText: isMyTurn ? 'YOUR TURN' : 'YOU',
           badgeColor: isMyTurn ? AppColors.warningRed : AppColors.inkNavy,
-          subtitle: isMyTurn ? 'Tap GUESS card' : 'Bottom seat',
+          subtitle: isMyTurn ? 'Tap GUESS card$devRoleSuffix' : 'Bottom seat$devRoleSuffix',
           hatch: NotebookHatchStyle.blue,
         );
       } else if (completed) {
-        seatWidgets[slot] = TableSeatCard(
-          name: name,
+        seatWidgets[slot] = buildSeat(
           badgeText: 'COMPLETED ✓',
           badgeColor: AppColors.penGreen,
           subtitle: role.isNotEmpty ? role : 'Done',
           backgroundColor: AppColors.cardWhite,
         );
       } else if (isMyTurn) {
-        seatWidgets[slot] = TableSeatCard(
-          name: name,
+        seatWidgets[slot] = buildSeat(
           badgeText: 'GUESS',
           badgeColor: AppColors.warningRed,
-          subtitle: 'Find $currentTargetRole',
+          subtitle: 'Find $currentTargetRole$devRoleSuffix',
           hatch: NotebookHatchStyle.green,
           onTap: _isGuessing
               ? null
               : () => _handleGuess(doc.id, activePlayerId),
         );
       } else if (isTurnHolder) {
-        seatWidgets[slot] = TableSeatCard(
-          name: name,
+        seatWidgets[slot] = buildSeat(
           badgeText: 'TURN',
           badgeColor: AppColors.warningRed,
-          subtitle: 'Finding $currentTargetRole',
+          subtitle: 'Finding $currentTargetRole$devRoleSuffix',
           hatch: NotebookHatchStyle.yellow,
         );
       } else {
-        seatWidgets[slot] = TableSeatCard(
-          name: name,
+        seatWidgets[slot] = buildSeat(
           badgeText: 'IN PLAY',
           badgeColor: AppColors.captionGrey,
-          subtitle: 'Waiting',
+          subtitle: 'Waiting$devRoleSuffix',
           backgroundColor: AppColors.cardWhite,
         );
       }
@@ -735,7 +808,11 @@ class _GameScreenState extends State<GameScreen> {
       floatingDebugChip: debugChip,
       debugChipAtBottomLeft: true,
       children: [
-        TopBar(onBack: _handleBackToLobby),
+        TopBar(
+          voiceRoomId: widget.roomId,
+          voiceService: _voiceService,
+          onBack: _handleBackToLobby,
+        ),
         TableLayout(
           tableHatch: NotebookHatchStyle.yellow,
           tableChild: Column(
@@ -821,6 +898,7 @@ class _GameScreenState extends State<GameScreen> {
           ),
           seatWidgets: seatWidgets,
         ),
+        VoiceDebugLine(voiceService: _voiceService),
       ],
     );
   }
@@ -840,7 +918,7 @@ class _GameScreenState extends State<GameScreen> {
     final bool isHost =
         hostId != null &&
         ((authUid != null && hostId == authUid) ||
-            (kDebugMode && _isDevTestMode && hostId == activePlayerId));
+            (_isDevTestMode && hostId == activePlayerId));
 
     final playerScores = _buildPlayerScoreData(roomData, playerDocs);
     final activeDoc = _findPlayerDoc(playerDocs, activePlayerId);
@@ -861,6 +939,8 @@ class _GameScreenState extends State<GameScreen> {
       children: [
         TopBar(
           profileStream: widget.profileStream,
+          voiceRoomId: widget.roomId,
+          voiceService: _voiceService,
           onBack: _handleBackToLobby,
         ),
         Positioned(
@@ -1040,6 +1120,7 @@ class _GameScreenState extends State<GameScreen> {
               ),
             ),
         ],
+        VoiceDebugLine(voiceService: _voiceService),
       ],
     );
   }
