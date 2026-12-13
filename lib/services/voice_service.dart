@@ -3,18 +3,25 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../models/voice_config.dart';
 
-/// Thrown when microphone capture fails due to missing or denied permission.
+/// Thrown when microphone capture fails or permission is denied/blocked.
 class VoicePermissionException implements Exception {
   final String message;
+  final String errorName;
+  final String rawMessage;
+  final bool permanentlyDenied;
 
-  const VoicePermissionException([
-    this.message = 'Microphone permission needed. Enable it in system settings.',
-  ]);
+  const VoicePermissionException(
+    this.message, {
+    this.errorName = '',
+    this.rawMessage = '',
+    this.permanentlyDenied = false,
+  });
 
   @override
   String toString() => message;
@@ -219,6 +226,8 @@ abstract class VoicePeerSession {
 /// Abstract audio/WebRTC factory wrapped around `flutter_webrtc`.
 abstract class VoiceMediaBackend {
   Future<void> openLocalMicrophone();
+  Future<List<String>> enumerateAudioInputLabels() async => const <String>[];
+  Future<void> openAppSettings() async {}
   Future<void> setLocalMicEnabled(bool enabled);
   Future<void> setSpeakerphoneOn(bool enabled);
   Future<VoicePeerSession> createPeerSession(
@@ -425,34 +434,216 @@ class _WebRtcPeerSession implements VoicePeerSession {
   }
 }
 
+typedef GetUserMediaFn =
+    Future<MediaStream> Function(Map<String, dynamic> constraints);
+typedef EnumerateAudioInputsFn = Future<List<String>> Function();
+typedef AndroidMicPermissionFn = Future<String> Function();
+typedef OpenAppSettingsFn = Future<void> Function();
+
 class WebRtcVoiceMediaBackend implements VoiceMediaBackend {
+  static const MethodChannel _androidPermChannel = MethodChannel(
+    'raja_rani/mic_permission',
+  );
+
+  final GetUserMediaFn? _getUserMediaOverride;
+  final EnumerateAudioInputsFn? _enumerateInputsOverride;
+  final AndroidMicPermissionFn? _androidPermissionOverride;
+  final OpenAppSettingsFn? _openSettingsOverride;
+  final bool _isWeb;
+  final bool _isAndroid;
+
   MediaStream? _localStream;
+
+  WebRtcVoiceMediaBackend({
+    GetUserMediaFn? getUserMediaOverride,
+    EnumerateAudioInputsFn? enumerateInputsOverride,
+    AndroidMicPermissionFn? androidPermissionOverride,
+    OpenAppSettingsFn? openSettingsOverride,
+    bool? isWebOverride,
+    bool? isAndroidOverride,
+  }) : this._internal(
+         getUserMediaOverride: getUserMediaOverride,
+         enumerateInputsOverride: enumerateInputsOverride,
+         androidPermissionOverride: androidPermissionOverride,
+         openSettingsOverride: openSettingsOverride,
+         isWeb: isWebOverride ?? kIsWeb,
+         isAndroid:
+             isAndroidOverride ??
+             (!kIsWeb && defaultTargetPlatform == TargetPlatform.android),
+       );
+
+  WebRtcVoiceMediaBackend._internal({
+    this._getUserMediaOverride,
+    this._enumerateInputsOverride,
+    this._androidPermissionOverride,
+    this._openSettingsOverride,
+    required this._isWeb,
+    required this._isAndroid,
+  });
+
+  static String _extractErrorName(String raw, Object error) {
+    final cleaned = raw
+        .replaceFirst(RegExp(r'^Unable to getUserMedia:\s*'), '')
+        .trim();
+    final match = RegExp(r'([A-Za-z]+Error)').firstMatch(cleaned);
+    if (match != null) return match.group(1)!;
+    final colonIdx = cleaned.indexOf(':');
+    if (colonIdx > 0 && colonIdx < 40) {
+      return cleaned.substring(0, colonIdx).trim();
+    }
+    return error.runtimeType.toString();
+  }
+
+  /// Classifies a `getUserMedia` error into an actionable, platform-safe
+  /// [VoicePermissionException] while preserving the raw error name & text.
+  static VoicePermissionException classifyGetUserMediaError(
+    Object error, {
+    bool isWeb = kIsWeb,
+  }) {
+    if (error is VoicePermissionException) return error;
+    final String raw = error.toString();
+    final String lower = raw.toLowerCase();
+    final String errorName = _extractErrorName(raw, error);
+    final String cleanRaw = raw
+        .replaceFirst(RegExp(r'^Unable to getUserMedia:\s*'), '')
+        .trim();
+
+    if (lower.contains('notallowederror') ||
+        lower.contains('permissiondeniederror') ||
+        lower.contains('permission denied') ||
+        lower.contains('permission dismissed')) {
+      return VoicePermissionException(
+        'Microphone blocked. Click the lock icon in the address bar, allow it, then reload.',
+        errorName: errorName.isNotEmpty ? errorName : 'NotAllowedError',
+        rawMessage: raw,
+      );
+    }
+    if (lower.contains('notfounderror') ||
+        lower.contains('devicesnotfounderror') ||
+        lower.contains('requested device not found')) {
+      return VoicePermissionException(
+        'No microphone found.',
+        errorName: errorName.isNotEmpty ? errorName : 'NotFoundError',
+        rawMessage: raw,
+      );
+    }
+    if (lower.contains('notreadableerror') ||
+        lower.contains('trackstarterror') ||
+        lower.contains('could not start audio source')) {
+      return VoicePermissionException(
+        'Microphone is in use by another app.',
+        errorName: errorName.isNotEmpty ? errorName : 'NotReadableError',
+        rawMessage: raw,
+      );
+    }
+    return VoicePermissionException(
+      cleanRaw.isEmpty ? raw : cleanRaw,
+      errorName: errorName.isNotEmpty ? errorName : error.runtimeType.toString(),
+      rawMessage: raw,
+      permanentlyDenied: false,
+    );
+  }
+
+  Future<String> _requestAndroidMic() async {
+    if (_androidPermissionOverride != null) {
+      return _androidPermissionOverride();
+    }
+    try {
+      final result = await _androidPermChannel.invokeMethod<String>(
+        'requestMicPermission',
+      );
+      return result ?? 'denied';
+    } on MissingPluginException {
+      return 'granted';
+    } catch (_) {
+      return 'denied';
+    }
+  }
+
+  @override
+  Future<void> openAppSettings() async {
+    if (_openSettingsOverride != null) {
+      await _openSettingsOverride();
+      return;
+    }
+    if (_isWeb) return;
+    try {
+      await _androidPermChannel.invokeMethod<bool>('openAppSettings');
+    } catch (_) {}
+  }
+
+  @override
+  Future<List<String>> enumerateAudioInputLabels() async {
+    if (_enumerateInputsOverride != null) {
+      return _enumerateInputsOverride();
+    }
+    try {
+      final devices = await navigator.mediaDevices
+          .enumerateDevices()
+          .timeout(const Duration(seconds: 2));
+      final inputs = <String>[];
+      int unnamed = 1;
+      for (final d in devices) {
+        if (d.kind == 'audioinput') {
+          final label = d.label.trim();
+          inputs.add(label.isNotEmpty ? label : 'Mic ${unnamed++}');
+        }
+      }
+      return inputs;
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  Future<MediaStream> _callGetUserMedia(Map<String, dynamic> constraints) {
+    if (_getUserMediaOverride != null) {
+      return _getUserMediaOverride(constraints);
+    }
+    return navigator.mediaDevices.getUserMedia(constraints);
+  }
 
   @override
   Future<void> openLocalMicrophone() async {
     if (_localStream != null) return;
+
+    if (!_isWeb && _isAndroid) {
+      String status = await _requestAndroidMic();
+      if (status == 'denied') {
+        status = await _requestAndroidMic();
+      }
+      if (status == 'permanentlyDenied') {
+        throw const VoicePermissionException(
+          'Microphone permission needed. Enable it in system settings.',
+          errorName: 'PermissionPermanentlyDenied',
+          rawMessage: 'Android RECORD_AUDIO permanentlyDenied',
+          permanentlyDenied: true,
+        );
+      }
+      if (status != 'granted') {
+        throw const VoicePermissionException(
+          'Microphone permission denied. Tap mic to allow.',
+          errorName: 'PermissionDenied',
+          rawMessage: 'Android RECORD_AUDIO denied',
+        );
+      }
+    }
+
     try {
-      _localStream = await navigator.mediaDevices.getUserMedia(<String, dynamic>{
-        'audio': <String, dynamic>{
-          'echoCancellation': true,
-          'noiseSuppression': true,
-          'autoGainControl': true,
-        },
-        'video': false,
-      });
+      final Map<String, dynamic> constraints = _isWeb
+          ? <String, dynamic>{'audio': true, 'video': false}
+          : <String, dynamic>{
+              'audio': <String, dynamic>{
+                'echoCancellation': true,
+                'noiseSuppression': true,
+                'autoGainControl': true,
+              },
+              'video': false,
+            };
+      _localStream = await _callGetUserMedia(constraints);
       // Always start muted until user explicitly taps to speak.
       await setLocalMicEnabled(false);
     } catch (e) {
-      final msg = e.toString().toLowerCase();
-      if (msg.contains('permission') ||
-          msg.contains('notallowed') ||
-          msg.contains('denied') ||
-          msg.contains('securityerror')) {
-        throw const VoicePermissionException();
-      }
-      throw const VoicePermissionException(
-        'Microphone permission needed. Enable it in system settings.',
-      );
+      throw classifyGetUserMediaError(e, isWeb: _isWeb);
     }
   }
 
@@ -462,7 +653,7 @@ class WebRtcVoiceMediaBackend implements VoiceMediaBackend {
     if (stream == null) return;
     for (final track in stream.getAudioTracks()) {
       track.enabled = enabled;
-      if (!kIsWeb) {
+      if (!_isWeb && _getUserMediaOverride == null) {
         try {
           await Helper.setMicrophoneMute(!enabled, track);
         } catch (_) {}
@@ -472,7 +663,7 @@ class WebRtcVoiceMediaBackend implements VoiceMediaBackend {
 
   @override
   Future<void> setSpeakerphoneOn(bool enabled) async {
-    if (kIsWeb) return;
+    if (_isWeb || _getUserMediaOverride != null) return;
     try {
       await Helper.setSpeakerphoneOn(enabled);
     } catch (_) {}
@@ -569,6 +760,10 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
   bool _isJoining = false;
   bool _micEnabled = false;
   bool _speakerEnabled = true;
+  String? _lastErrorName;
+  String? _lastErrorMessage;
+  List<String> _audioInputDevices = const <String>[];
+  bool _devicesChecked = false;
 
   final Map<String, VoicePeerPresence> _peers = <String, VoicePeerPresence>{};
   final Map<String, VoicePeerSession> _sessions = <String, VoicePeerSession>{};
@@ -595,6 +790,12 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
   String? get myUid => _joinedUid ?? _resolveCurrentUid();
   bool get micEnabled => _micEnabled;
   bool get speakerEnabled => _speakerEnabled;
+  String? get lastErrorName => _lastErrorName;
+  String? get lastErrorMessage => _lastErrorMessage;
+  List<String> get audioInputDevices =>
+      List<String>.unmodifiable(_audioInputDevices);
+
+  Future<void> openMicrophoneSettings() => _media.openAppSettings();
 
   Map<String, VoicePeerPresence> get peers =>
       Map<String, VoicePeerPresence>.unmodifiable(_peers);
@@ -619,17 +820,37 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
     return peer.micOn && !isPeerMuted(uid);
   }
 
-  /// Non-sensitive connection state summary for Developer Mode debug overlay.
+  /// Non-sensitive connection & device state summary for Developer Mode debug chip.
   String get peerDebugSummary {
-    if (!_isJoined) return 'voice: off';
-    if (_peerStates.isEmpty) {
-      return 'voice: joined (${_micEnabled ? 'mic on' : 'muted'}, 0 peers)';
+    final String base;
+    if (!_isJoined) {
+      base = 'voice: off';
+    } else if (_peerStates.isEmpty) {
+      base = 'voice: joined (${_micEnabled ? 'mic on' : 'muted'}, 0 peers)';
+    } else {
+      final items = _peers.entries.map((entry) {
+        final state = _peerStates[entry.key] ?? 'new';
+        return '${entry.value.name}:$state';
+      }).toList();
+      base = 'voice: ${items.join(' · ')}';
     }
-    final items = _peers.entries.map((entry) {
-      final state = _peerStates[entry.key] ?? 'new';
-      return '${entry.value.name}:$state';
-    }).toList();
-    return 'voice: ${items.join(' · ')}';
+
+    final parts = <String>[base];
+    if (_devicesChecked || _audioInputDevices.isNotEmpty) {
+      final names = _audioInputDevices.take(2).join(', ');
+      parts.add(
+        _audioInputDevices.isEmpty
+            ? 'mics:0'
+            : 'mics(${_audioInputDevices.length}): $names',
+      );
+    }
+    if (_lastErrorMessage != null && _lastErrorMessage!.isNotEmpty) {
+      final prefix = (_lastErrorName != null && _lastErrorName!.isNotEmpty)
+          ? '$_lastErrorName: '
+          : '';
+      parts.add('err: $prefix$_lastErrorMessage');
+    }
+    return parts.join(' | ');
   }
 
   String? _resolveCurrentUid() {
@@ -670,10 +891,13 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     _isJoining = true;
+    _lastErrorName = null;
+    _lastErrorMessage = null;
     notifyListeners();
 
     try {
       await _media.openLocalMicrophone();
+      await _refreshAudioInputs();
       _micEnabled = false;
       _speakerEnabled = true;
       await _media.setLocalMicEnabled(false);
@@ -703,11 +927,30 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
         unawaited(_pollAudioLevels());
       });
     } catch (e) {
+      await _refreshAudioInputs();
+      if (e is VoicePermissionException) {
+        _lastErrorName = e.errorName.isNotEmpty
+            ? e.errorName
+            : 'VoicePermissionException';
+        _lastErrorMessage = e.rawMessage.isNotEmpty ? e.rawMessage : e.message;
+      } else {
+        _lastErrorName = e.runtimeType.toString();
+        _lastErrorMessage = e.toString();
+      }
       await _cleanupLocalOnly();
       rethrow;
     } finally {
       _isJoining = false;
       notifyListeners();
+    }
+  }
+
+  Future<void> _refreshAudioInputs() async {
+    try {
+      _audioInputDevices = await _media.enumerateAudioInputLabels();
+      _devicesChecked = true;
+    } catch (_) {
+      _devicesChecked = true;
     }
   }
 

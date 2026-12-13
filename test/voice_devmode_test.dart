@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import 'package:raja_rani/models/voice_config.dart';
@@ -195,6 +196,12 @@ class _FakeMediaBackend implements VoiceMediaBackend {
   final Map<String, _FakePeerSession> sessions = <String, _FakePeerSession>{};
 
   @override
+  Future<List<String>> enumerateAudioInputLabels() async => const <String>[];
+
+  @override
+  Future<void> openAppSettings() async {}
+
+  @override
   Future<void> openLocalMicrophone() async {
     localMicOpen = true;
     localMicEnabled = false;
@@ -225,6 +232,49 @@ class _FakeMediaBackend implements VoiceMediaBackend {
     localMicOpen = false;
     localMicEnabled = false;
   }
+}
+
+class _FakeAudioTrack implements MediaStreamTrack {
+  @override
+  bool enabled = true;
+
+  @override
+  String? get id => 'fake_audio_track';
+
+  @override
+  String? get kind => 'audio';
+
+  bool stopped = false;
+
+  @override
+  Future<void> stop() async {
+    stopped = true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeAudioStream implements MediaStream {
+  final List<MediaStreamTrack> tracks;
+  bool disposed = false;
+
+  _FakeAudioStream([List<MediaStreamTrack>? tracks])
+    : tracks = tracks ?? <MediaStreamTrack>[_FakeAudioTrack()];
+
+  @override
+  List<MediaStreamTrack> getAudioTracks() => tracks;
+
+  @override
+  List<MediaStreamTrack> getTracks() => tracks;
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -501,6 +551,193 @@ void main() {
       expect(find.text('Developer mode'), findsNothing);
       expect(find.text('DEV'), findsNothing);
       expect(DevMode.isEnabled, isFalse);
+    });
+  });
+
+  group('Web & Android mic permission and getUserMedia failures', () {
+    test('web calls getUserMedia({audio: true, video: false}) once, keeps stream, and exposes devices', () async {
+      int getUserMediaCalls = 0;
+      Map<String, dynamic>? capturedConstraints;
+      int androidPermCalls = 0;
+
+      final stream = _FakeAudioStream();
+      final backend = WebRtcVoiceMediaBackend(
+        isWebOverride: true,
+        isAndroidOverride: false,
+        androidPermissionOverride: () async {
+          androidPermCalls++;
+          return 'granted';
+        },
+        enumerateInputsOverride: () async => <String>[
+          'Default - Mic',
+          'Headset Mic',
+          'USB Mic',
+        ],
+        getUserMediaOverride: (constraints) async {
+          getUserMediaCalls++;
+          capturedConstraints = constraints;
+          return stream;
+        },
+      );
+      final signaling = _FakeVoiceSignaling();
+      final voice = VoiceService(
+        signaling: signaling,
+        media: backend,
+        uidResolver: () => 'web_user_1',
+        observeLifecycle: false,
+      );
+
+      await voice.joinVoice('ROOMWEB', playerName: 'Ranjith');
+      expect(androidPermCalls, 0);
+      expect(getUserMediaCalls, 1);
+      expect(capturedConstraints, {'audio': true, 'video': false});
+      expect((stream.getAudioTracks().first).enabled, isFalse);
+      expect(voice.isJoined, isTrue);
+      expect(voice.audioInputDevices.length, 3);
+      expect(voice.peerDebugSummary, contains('mics(3): Default - Mic, Headset Mic'));
+
+      // Calling openLocalMicrophone again keeps the existing stream (does not ask twice).
+      await backend.openLocalMicrophone();
+      expect(getUserMediaCalls, 1);
+
+      await voice.leaveVoice();
+      await signaling.dispose();
+    });
+
+    test('maps NotAllowedError, PermissionDeniedError, NotFoundError, NotReadableError, and unknown errors without saying system settings', () async {
+      Future<VoicePermissionException> captureError(String raw) async {
+        final backend = WebRtcVoiceMediaBackend(
+          isWebOverride: true,
+          isAndroidOverride: false,
+          enumerateInputsOverride: () async => <String>['Default Mic'],
+          getUserMediaOverride: (_) async => throw raw,
+        );
+        final signaling = _FakeVoiceSignaling();
+        final voice = VoiceService(
+          signaling: signaling,
+          media: backend,
+          uidResolver: () => 'web_user_err',
+          observeLifecycle: false,
+        );
+        late VoicePermissionException caught;
+        try {
+          await voice.joinVoice('ROOMERR', playerName: 'Tester');
+          fail('Expected VoicePermissionException for $raw');
+        } on VoicePermissionException catch (e) {
+          caught = e;
+        }
+        expect(voice.peerDebugSummary, contains('err:'));
+        expect(voice.peerDebugSummary, contains('mics(1): Default Mic'));
+        expect(caught.message.toLowerCase(), isNot(contains('system settings')));
+        await signaling.dispose();
+        return caught;
+      }
+
+      final notAllowed = await captureError(
+        'Unable to getUserMedia: NotAllowedError: Permission denied',
+      );
+      expect(
+        notAllowed.message,
+        'Microphone blocked. Click the lock icon in the address bar, allow it, then reload.',
+      );
+
+      final permDenied = await captureError(
+        'Unable to getUserMedia: PermissionDeniedError: User denied',
+      );
+      expect(
+        permDenied.message,
+        'Microphone blocked. Click the lock icon in the address bar, allow it, then reload.',
+      );
+
+      final notFound = await captureError(
+        'Unable to getUserMedia: NotFoundError: Requested device not found',
+      );
+      expect(notFound.message, 'No microphone found.');
+
+      final notReadable = await captureError(
+        'Unable to getUserMedia: NotReadableError: Could not start audio source',
+      );
+      expect(notReadable.message, 'Microphone is in use by another app.');
+
+      final other = await captureError(
+        'Unable to getUserMedia: AbortError: Device Busy 42',
+      );
+      expect(other.message, 'AbortError: Device Busy 42');
+    });
+
+    testWidgets('Android retries denied permission once, and permanentlyDenied offers Open Settings button', (
+      tester,
+    ) async {
+      int permCalls = 0;
+      bool openedSettings = false;
+
+      // Case 1: denied once then granted on retry.
+      final retryBackend = WebRtcVoiceMediaBackend(
+        isWebOverride: false,
+        isAndroidOverride: true,
+        androidPermissionOverride: () async {
+          permCalls++;
+          return permCalls == 1 ? 'denied' : 'granted';
+        },
+        getUserMediaOverride: (_) async => _FakeAudioStream(),
+      );
+      await retryBackend.openLocalMicrophone();
+      expect(permCalls, 2);
+      await retryBackend.disposeLocalMedia();
+
+      // Case 2: permanentlyDenied -> snackbar shows 'Open Settings' action.
+      final blockedBackend = WebRtcVoiceMediaBackend(
+        isWebOverride: false,
+        isAndroidOverride: true,
+        enumerateInputsOverride: () async => const <String>['Built-in Mic'],
+        androidPermissionOverride: () async => 'permanentlyDenied',
+        openSettingsOverride: () async {
+          openedSettings = true;
+        },
+        getUserMediaOverride: (_) async => _FakeAudioStream(),
+      );
+      final signaling = _FakeVoiceSignaling();
+      final voice = VoiceService(
+        signaling: signaling,
+        media: blockedBackend,
+        uidResolver: () => 'droid_1',
+        observeLifecycle: false,
+      );
+
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NotebookStage(
+            children: [
+              TopBar(
+                voiceRoomId: 'RMANDROID',
+                voiceService: voice,
+                showVoiceControls: true,
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Join voice chat'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.text('Microphone permission needed. Enable it in system settings.'),
+        findsOneWidget,
+      );
+      expect(find.text('Open Settings'), findsOneWidget);
+      await tester.tap(find.text('Open Settings'));
+      await tester.pump();
+      expect(openedSettings, isTrue);
+
+      await tester.runAsync(signaling.dispose);
     });
   });
 }

@@ -2417,6 +2417,8 @@ void showNotebookSnackBar(
   BuildContext context,
   String message, {
   bool isError = false,
+  String? actionLabel,
+  VoidCallback? onAction,
 }) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
@@ -2430,10 +2432,17 @@ void showNotebookSnackBar(
             color: AppColors.cardWhite,
           ),
         ),
+        action: (actionLabel != null && onAction != null)
+            ? SnackBarAction(
+                label: actionLabel,
+                textColor: AppColors.hatchYellowDark,
+                onPressed: onAction,
+              )
+            : null,
         backgroundColor: isError ? AppColors.warningRed : AppColors.inkNavy,
         behavior: SnackBarBehavior.fixed,
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        duration: const Duration(seconds: 3),
+        duration: Duration(seconds: actionLabel != null ? 5 : 3),
       ),
     );
 }
@@ -2490,15 +2499,22 @@ class _TopBarVoiceButtons extends StatelessWidget {
                     await voiceService.setMicEnabled(true);
                   } on VoicePermissionException catch (e) {
                     if (context.mounted) {
-                      showNotebookSnackBar(context, e.message, isError: true);
-                    }
-                  } catch (_) {
-                    if (context.mounted) {
                       showNotebookSnackBar(
                         context,
-                        'Microphone permission needed. Enable it in system settings.',
+                        e.message,
                         isError: true,
+                        actionLabel: (!kIsWeb && e.permanentlyDenied)
+                            ? 'Open Settings'
+                            : null,
+                        onAction: (!kIsWeb && e.permanentlyDenied)
+                            ? () => voiceService.openMicrophoneSettings()
+                            : null,
                       );
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      final msg = e.toString().replaceFirst('Exception: ', '');
+                      showNotebookSnackBar(context, msg, isError: true);
                     }
                   }
                 } else {
@@ -2700,11 +2716,13 @@ class VoiceDebugLine extends StatelessWidget {
             animation: service,
             builder: (context, _) {
               return Container(
-                height: 28,
-                constraints: const BoxConstraints(maxWidth: 320),
+                constraints: const BoxConstraints(
+                  minHeight: 26,
+                  maxWidth: 440,
+                ),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
-                  vertical: 3,
+                  vertical: 4,
                 ),
                 decoration: BoxDecoration(
                   color: AppColors.cardWhite,
@@ -2723,7 +2741,7 @@ class VoiceDebugLine extends StatelessWidget {
                   alignment: Alignment.centerRight,
                   child: Text(
                     service.peerDebugSummary,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.patrickHand(
                       fontSize: 11,
