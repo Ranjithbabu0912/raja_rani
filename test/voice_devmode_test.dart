@@ -283,7 +283,7 @@ void main() {
   });
 
   tearDown(() {
-    DevMode.resetForTest(unlockedValue: true, enabledValue: true);
+    DevMode.resetForTest();
   });
 
   group('VoiceConfig', () {
@@ -494,10 +494,10 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets('Settings 7-tap unlocks Developer mode switch OFF by default and resets cleanly', (
+    testWidgets('Settings shows Developer mode switch OFF by default, toggles ON/OFF, and resets cleanly', (
       tester,
     ) async {
-      DevMode.resetForTest(unlockedValue: false, enabledValue: false);
+      DevMode.resetForTest();
 
       tester.view.physicalSize = const Size(844, 390);
       tester.view.devicePixelRatio = 1.0;
@@ -513,31 +513,17 @@ void main() {
       );
       await tester.pump();
 
-      // Not unlocked -> no 'DEV' badge in TopBar.
+      // Default OFF -> no 'DEV' badge in TopBar.
+      expect(DevMode.isEnabled, isFalse);
       expect(find.text('DEV'), findsNothing);
 
-      // Open Settings dialog.
+      // Open Settings dialog -> visible Developer mode switch (no 7-tap unlock).
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
 
-      // Switch is hidden until 7 taps on version label.
       expect(find.text(kAppVersionLabel), findsOneWidget);
-      expect(find.text('Developer mode'), findsNothing);
-
-      for (int i = 0; i < 6; i++) {
-        await tester.tap(find.text(kAppVersionLabel));
-        await tester.pump();
-      }
-      expect(find.text('Developer mode'), findsNothing);
-
-      // 7th tap unlocks Developer options, with Switch OFF by default.
-      await tester.tap(find.text(kAppVersionLabel));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Developer options unlocked'), findsOneWidget);
       expect(find.text('Developer mode'), findsOneWidget);
-      expect(DevMode.isEnabled, isFalse);
-      expect(find.text('DEV'), findsNothing);
+      expect(find.byType(Switch), findsOneWidget);
 
       // Flipping Switch ON turns DevMode.enabled ON and shows 'DEV' badge on TopBar.
       await tester.tap(find.byType(Switch));
@@ -545,12 +531,17 @@ void main() {
       expect(DevMode.isEnabled, isTrue);
       expect(find.text('DEV'), findsOneWidget);
 
-      // Simulate restart -> resets to hidden & OFF.
-      DevMode.resetForTest(unlockedValue: false, enabledValue: false);
+      // Flipping Switch OFF hides 'DEV' badge again.
+      await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
-      expect(find.text('Developer mode'), findsNothing);
-      expect(find.text('DEV'), findsNothing);
       expect(DevMode.isEnabled, isFalse);
+      expect(find.text('DEV'), findsNothing);
+
+      // Simulate restart -> stays OFF at app start.
+      DevMode.resetForTest();
+      await tester.pumpAndSettle();
+      expect(DevMode.isEnabled, isFalse);
+      expect(find.text('DEV'), findsNothing);
     });
   });
 
@@ -812,7 +803,7 @@ void main() {
     testWidgets('Voice N/6 chip is visible to non-dev users, updates 0/6 -> 3/6, and opens Voice dialog with statuses and per-player mute', (
       tester,
     ) async {
-      DevMode.resetForTest(unlockedValue: false, enabledValue: false);
+      DevMode.resetForTest();
 
       final signaling = _FakeVoiceSignaling();
       final media = _FakeMediaBackend();
@@ -915,7 +906,7 @@ void main() {
       expect(find.text('Join voice'), findsOneWidget);
 
       // Enable DevMode -> connection debug line appears inside the Voice dialog.
-      DevMode.resetForTest(unlockedValue: true, enabledValue: true);
+      DevMode.setEnabled(true);
       await tester.pump();
       expect(find.textContaining('voice:'), findsOneWidget);
 

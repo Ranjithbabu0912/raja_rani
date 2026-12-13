@@ -959,7 +959,6 @@ Future<String?> showPlayerNameDialog(
   final controller = TextEditingController(
     text: current == 'Guest' && !showSignOut ? '' : current,
   );
-  final ValueNotifier<int> versionTapCount = ValueNotifier<int>(0);
   return showNotebookStageDialog<String>(
     context: context,
     builder: (ctx) => Stack(
@@ -1099,47 +1098,41 @@ Future<String?> showPlayerNameDialog(
                 ),
                 if (showSignOut) ...[
                   ValueListenableBuilder<bool>(
-                    valueListenable: DevMode.unlocked,
-                    builder: (context, isUnlocked, _) {
-                      if (!isUnlocked) return const SizedBox.shrink();
-                      return ValueListenableBuilder<bool>(
-                        valueListenable: DevMode.enabled,
-                        builder: (context, isDevOn, _) {
-                          return Container(
-                            height: 44,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            decoration: BoxDecoration(
-                              color: AppColors.notebookPaper,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
+                    valueListenable: DevMode.enabled,
+                    builder: (context, isDevOn, _) {
+                      return Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: AppColors.notebookPaper,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isDevOn
+                                ? AppColors.warningRed
+                                : AppColors.inkNavy.withValues(alpha: 0.35),
+                            width: 1.6,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Developer mode',
+                              style: GoogleFonts.kalam(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
                                 color: isDevOn
                                     ? AppColors.warningRed
-                                    : AppColors.inkNavy.withValues(alpha: 0.35),
-                                width: 1.6,
+                                    : AppColors.inkNavy,
                               ),
                             ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  'Developer mode',
-                                  style: GoogleFonts.kalam(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w800,
-                                    color: isDevOn
-                                        ? AppColors.warningRed
-                                        : AppColors.inkNavy,
-                                  ),
-                                ),
-                                Switch(
-                                  value: isDevOn,
-                                  activeThumbColor: AppColors.warningRed,
-                                  onChanged: DevMode.setEnabled,
-                                ),
-                              ],
+                            Switch(
+                              value: isDevOn,
+                              activeThumbColor: AppColors.warningRed,
+                              onChanged: DevMode.setEnabled,
                             ),
-                          );
-                        },
+                          ],
+                        ),
                       );
                     },
                   ),
@@ -1227,32 +1220,18 @@ Future<String?> showPlayerNameDialog(
                       ],
                     ],
                   ),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      final unlockedNow = DevMode.registerVersionTap(
-                        versionTapCount,
-                      );
-                      if (unlockedNow && context.mounted) {
-                        showNotebookSnackBar(
-                          context,
-                          'Developer options unlocked',
-                        );
-                      }
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 2,
-                      ),
-                      child: Text(
-                        kAppVersionLabel,
-                        style: GoogleFonts.caveat(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.captionGrey,
-                          height: 1.0,
-                        ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      kAppVersionLabel,
+                      style: GoogleFonts.caveat(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.captionGrey,
+                        height: 1.0,
                       ),
                     ),
                   ),

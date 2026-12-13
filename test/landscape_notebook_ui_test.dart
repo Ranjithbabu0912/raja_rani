@@ -641,8 +641,9 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('ADD 5 SAMPLE PLAYERS'), findsOneWidget);
-      expect(find.text('DEV'), findsOneWidget);
+      expect(DevModeStore.isEnabled, isFalse);
+      expect(find.text('ADD 5 SAMPLE PLAYERS'), findsNothing);
+      expect(find.text('DEV'), findsNothing);
 
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
@@ -652,13 +653,14 @@ void main() {
       await tester.tap(find.byType(Switch));
       await tester.pump();
 
-      expect(find.text('DEV'), findsNothing);
-      expect(find.text('ADD 5 SAMPLE PLAYERS'), findsNothing);
+      expect(find.text('DEV'), findsOneWidget);
+      expect(find.text('ADD 5 SAMPLE PLAYERS'), findsOneWidget);
 
-      // Restore Developer mode ON
+      // Toggle Developer mode back OFF cleanly
       await tester.tap(find.byType(Switch));
       await tester.pump();
-      expect(find.text('DEV'), findsOneWidget);
+      expect(find.text('DEV'), findsNothing);
+      expect(find.text('ADD 5 SAMPLE PLAYERS'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
