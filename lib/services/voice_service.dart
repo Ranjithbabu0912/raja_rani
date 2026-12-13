@@ -96,10 +96,13 @@ abstract class VoiceSignalingTransport {
 }
 
 class FirestoreVoiceSignaling implements VoiceSignalingTransport {
-  final FirebaseFirestore _firestore;
+  final FirebaseFirestore? _firestoreOverride;
 
   FirestoreVoiceSignaling({FirebaseFirestore? firestore})
-    : _firestore = firestore ?? FirebaseFirestore.instance;
+    : _firestoreOverride = firestore;
+
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
 
   CollectionReference<Map<String, dynamic>> _peersCol(String roomId) =>
       _firestore.collection('rooms').doc(roomId).collection('voicePeers');
@@ -447,7 +450,7 @@ class WebRtcVoiceMediaBackend implements VoiceMediaBackend {
           msg.contains('securityerror')) {
         throw const VoicePermissionException();
       }
-      throw VoicePermissionException(
+      throw const VoicePermissionException(
         'Microphone permission needed. Enable it in system settings.',
       );
     }
@@ -520,27 +523,35 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
   static const Duration kPeerReconnectDelay = Duration(seconds: 3);
   static const int kMaxReconnectAttempts = 3;
 
-  final VoiceSignalingTransport _signaling;
-  final VoiceMediaBackend _media;
+  final VoiceSignalingTransport? _signalingOverride;
+  final VoiceMediaBackend? _mediaOverride;
   final FirebaseAuth? _authOverride;
   final String? Function()? _uidResolver;
   final Duration _statsInterval;
   final Duration _reconnectDelay;
   final Duration _backgroundDelay;
 
+  VoiceSignalingTransport? _lazySignaling;
+  VoiceMediaBackend? _lazyMedia;
+
+  VoiceSignalingTransport get _signaling =>
+      _signalingOverride ?? (_lazySignaling ??= FirestoreVoiceSignaling());
+
+  VoiceMediaBackend get _media =>
+      _mediaOverride ?? (_lazyMedia ??= WebRtcVoiceMediaBackend());
+
   VoiceService({
     VoiceSignalingTransport? signaling,
     VoiceMediaBackend? media,
     FirebaseAuth? auth,
-    String? Function()? uidResolver,
+    this._uidResolver,
     Duration? statsInterval,
     Duration? reconnectDelay,
     Duration? backgroundDelay,
     bool observeLifecycle = true,
-  }) : _signaling = signaling ?? FirestoreVoiceSignaling(),
-       _media = media ?? WebRtcVoiceMediaBackend(),
+  }) : _signalingOverride = signaling,
+       _mediaOverride = media,
        _authOverride = auth,
-       _uidResolver = uidResolver,
        _statsInterval = statsInterval ?? kStatsPollInterval,
        _reconnectDelay = reconnectDelay ?? kPeerReconnectDelay,
        _backgroundDelay = backgroundDelay ?? kBackgroundLeaveDelay {

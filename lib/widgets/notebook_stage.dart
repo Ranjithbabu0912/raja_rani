@@ -1156,7 +1156,11 @@ Future<String?> showPlayerNameDialog(
                         onTap: () async {
                           final navigator = Navigator.of(context);
                           Navigator.of(ctx).pop();
-                          await (onLeaveVoice ?? VoiceService.instance.leaveVoice)();
+                          if (onLeaveVoice != null) {
+                            await onLeaveVoice();
+                          } else if (VoiceService.instance.isJoined) {
+                            await VoiceService.instance.leaveVoice();
+                          }
                           PlayerSessionStore.clear();
                           await (onSignOut ?? GoogleAuthHelper.signOut)();
                           if (!navigator.mounted) return;
@@ -2161,7 +2165,7 @@ class _TableSeatCardState extends State<TableSeatCard>
           ),
         ),
         if (widget.showMicOff)
-          Positioned(
+          const Positioned(
             top: 4,
             right: 5,
             child: IgnorePointer(
