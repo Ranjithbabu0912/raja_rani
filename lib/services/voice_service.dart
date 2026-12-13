@@ -1,0 +1,1109 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+
+import '../models/voice_config.dart';
+
+/// Thrown when microphone capture fails due to missing or denied permission.
+class VoicePermissionException implements Exception {
+  final String message;
+
+  const VoicePermissionException([
+    this.message = 'Microphone permission needed. Enable it in system settings.',
+  ]);
+
+  @override
+  String toString() => message;
+}
+
+/// Presence record stored under `rooms/{roomId}/voicePeers/{uid}`.
+class VoicePeerPresence {
+  final String uid;
+  final String name;
+  final bool micOn;
+
+  const VoicePeerPresence({
+    required this.uid,
+    required this.name,
+    required this.micOn,
+  });
+
+  factory VoicePeerPresence.fromMap(String uid, Map<String, dynamic> map) {
+    return VoicePeerPresence(
+      uid: uid,
+      name: (map['name'] as String?) ?? 'Player',
+      micOn: map['micOn'] == true,
+    );
+  }
+}
+
+/// Ephemeral signaling message stored under `rooms/{roomId}/voiceSignals/{id}`.
+class VoiceSignalMessage {
+  final String id;
+  final String from;
+  final String to;
+  final String type; // 'offer' | 'answer' | 'candidate'
+  final Map<String, dynamic> payload;
+
+  const VoiceSignalMessage({
+    required this.id,
+    required this.from,
+    required this.to,
+    required this.type,
+    required this.payload,
+  });
+
+  factory VoiceSignalMessage.fromMap(String id, Map<String, dynamic> map) {
+    final rawPayload = map['payload'];
+    final Map<String, dynamic> parsedPayload = rawPayload is Map
+        ? rawPayload.map((k, v) => MapEntry(k.toString(), v))
+        : const <String, dynamic>{};
+    return VoiceSignalMessage(
+      id: id,
+      from: (map['from'] as String?) ?? '',
+      to: (map['to'] as String?) ?? '',
+      type: (map['type'] as String?) ?? '',
+      payload: parsedPayload,
+    );
+  }
+}
+
+/// Abstract Firestore/ephemeral signaling layer so tests can swap in a fake.
+abstract class VoiceSignalingTransport {
+  Stream<List<VoicePeerPresence>> watchPeers(String roomId);
+  Future<void> setPeerPresence(
+    String roomId,
+    String uid, {
+    required String name,
+    required bool micOn,
+  });
+  Future<void> updateMicState(String roomId, String uid, bool micOn);
+  Future<void> removePeerPresence(String roomId, String uid);
+  Stream<List<VoiceSignalMessage>> watchSignals(String roomId, String myUid);
+  Future<void> sendSignal(
+    String roomId, {
+    required String from,
+    required String to,
+    required String type,
+    required Map<String, dynamic> payload,
+  });
+  Future<void> deleteSignal(String roomId, String signalId);
+  Future<void> deleteSignalsFrom(String roomId, String fromUid);
+}
+
+class FirestoreVoiceSignaling implements VoiceSignalingTransport {
+  final FirebaseFirestore _firestore;
+
+  FirestoreVoiceSignaling({FirebaseFirestore? firestore})
+    : _firestore = firestore ?? FirebaseFirestore.instance;
+
+  CollectionReference<Map<String, dynamic>> _peersCol(String roomId) =>
+      _firestore.collection('rooms').doc(roomId).collection('voicePeers');
+
+  CollectionReference<Map<String, dynamic>> _signalsCol(String roomId) =>
+      _firestore.collection('rooms').doc(roomId).collection('voiceSignals');
+
+  @override
+  Stream<List<VoicePeerPresence>> watchPeers(String roomId) {
+    return _peersCol(roomId).snapshots().map((snap) {
+      return snap.docs
+          .where((doc) => !doc.id.startsWith('sample_'))
+          .map((doc) => VoicePeerPresence.fromMap(doc.id, doc.data()))
+          .toList();
+    });
+  }
+
+  @override
+  Future<void> setPeerPresence(
+    String roomId,
+    String uid, {
+    required String name,
+    required bool micOn,
+  }) {
+    return _peersCol(roomId).doc(uid).set(<String, dynamic>{
+      'joinedAt': FieldValue.serverTimestamp(),
+      'micOn': micOn,
+      'name': name,
+    });
+  }
+
+  @override
+  Future<void> updateMicState(String roomId, String uid, bool micOn) {
+    return _peersCol(roomId).doc(uid).update(<String, dynamic>{'micOn': micOn});
+  }
+
+  @override
+  Future<void> removePeerPresence(String roomId, String uid) async {
+    try {
+      await _peersCol(roomId).doc(uid).delete();
+    } catch (_) {}
+  }
+
+  @override
+  Stream<List<VoiceSignalMessage>> watchSignals(String roomId, String myUid) {
+    return _signalsCol(roomId).where('to', isEqualTo: myUid).snapshots().map((
+      snap,
+    ) {
+      return snap.docs
+          .map((doc) => VoiceSignalMessage.fromMap(doc.id, doc.data()))
+          .toList();
+    });
+  }
+
+  @override
+  Future<void> sendSignal(
+    String roomId, {
+    required String from,
+    required String to,
+    required String type,
+    required Map<String, dynamic> payload,
+  }) {
+    return _signalsCol(roomId).add(<String, dynamic>{
+      'from': from,
+      'to': to,
+      'type': type,
+      'payload': payload,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  @override
+  Future<void> deleteSignal(String roomId, String signalId) async {
+    try {
+      await _signalsCol(roomId).doc(signalId).delete();
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> deleteSignalsFrom(String roomId, String fromUid) async {
+    try {
+      final snap = await _signalsCol(
+        roomId,
+      ).where('from', isEqualTo: fromUid).get();
+      if (snap.docs.isEmpty) return;
+      final batch = _firestore.batch();
+      for (final doc in snap.docs) {
+        batch.delete(doc.reference);
+      }
+      await batch.commit();
+    } catch (_) {}
+  }
+}
+
+/// Normalized peer media interface wrapped around WebRTC so unit tests can mock it.
+abstract class VoicePeerSession {
+  void Function(Map<String, dynamic> candidate)? onIceCandidate;
+  void Function(String state)? onConnectionState;
+  void Function(String state)? onIceConnectionState;
+  void Function(bool hasRemoteAudio)? onRemoteAudioState;
+
+  Future<Map<String, dynamic>> createOffer({bool iceRestart = false});
+  Future<Map<String, dynamic>> createAnswer();
+  Future<void> setLocalDescription(Map<String, dynamic> desc);
+  Future<void> setRemoteDescription(Map<String, dynamic> desc);
+  Future<void> addCandidate(Map<String, dynamic> candidate);
+  Future<void> restartIce();
+  Future<void> setRemoteMuted(bool muted);
+  Future<double?> sampleLocalAudioLevel();
+  Future<double?> sampleRemoteAudioLevel();
+  Future<void> dispose();
+}
+
+/// Abstract audio/WebRTC factory wrapped around `flutter_webrtc`.
+abstract class VoiceMediaBackend {
+  Future<void> openLocalMicrophone();
+  Future<void> setLocalMicEnabled(bool enabled);
+  Future<void> setSpeakerphoneOn(bool enabled);
+  Future<VoicePeerSession> createPeerSession(
+    String peerUid,
+    List<Map<String, dynamic>> iceServers,
+  );
+  Future<void> disposeLocalMedia();
+}
+
+class _WebRtcPeerSession implements VoicePeerSession {
+  final RTCPeerConnection _pc;
+  MediaStream? _remoteStream;
+  RTCVideoRenderer? _renderer;
+  bool _remoteMuted = false;
+
+  _WebRtcPeerSession(this._pc) {
+    _pc.onIceCandidate = (candidate) {
+      if (candidate.candidate == null || candidate.candidate!.isEmpty) return;
+      onIceCandidate?.call(<String, dynamic>{
+        'candidate': candidate.candidate,
+        'sdpMid': candidate.sdpMid,
+        'sdpMLineIndex': candidate.sdpMLineIndex,
+      });
+    };
+    _pc.onConnectionState = (state) {
+      onConnectionState?.call(_normalizePeerState(state.name));
+    };
+    _pc.onIceConnectionState = (state) {
+      onIceConnectionState?.call(_normalizePeerState(state.name));
+    };
+    _pc.onTrack = (event) {
+      if (event.track.kind != 'audio') return;
+      if (event.streams.isNotEmpty) {
+        unawaited(_attachRemoteStream(event.streams.first));
+      }
+    };
+    _pc.onAddStream = (stream) {
+      unawaited(_attachRemoteStream(stream));
+    };
+  }
+
+  static String _normalizePeerState(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('connected')) return 'connected';
+    if (lower.contains('completed')) return 'connected';
+    if (lower.contains('failed')) return 'failed';
+    if (lower.contains('disconnected')) return 'disconnected';
+    if (lower.contains('closed')) return 'closed';
+    if (lower.contains('checking') || lower.contains('connecting')) {
+      return 'connecting';
+    }
+    return 'new';
+  }
+
+  Future<void> _attachRemoteStream(MediaStream stream) async {
+    _remoteStream = stream;
+    for (final track in stream.getAudioTracks()) {
+      track.enabled = !_remoteMuted;
+    }
+    try {
+      _renderer ??= RTCVideoRenderer();
+      await _renderer!.initialize();
+      _renderer!.srcObject = stream;
+      _renderer!.muted = _remoteMuted;
+    } catch (_) {}
+    onRemoteAudioState?.call(true);
+  }
+
+  @override
+  void Function(Map<String, dynamic> candidate)? onIceCandidate;
+
+  @override
+  void Function(String state)? onConnectionState;
+
+  @override
+  void Function(String state)? onIceConnectionState;
+
+  @override
+  void Function(bool hasRemoteAudio)? onRemoteAudioState;
+
+  @override
+  Future<Map<String, dynamic>> createOffer({bool iceRestart = false}) async {
+    final offer = await _pc.createOffer(<String, dynamic>{
+      'offerToReceiveAudio': true,
+      if (iceRestart) 'iceRestart': true,
+    });
+    return <String, dynamic>{'sdp': offer.sdp, 'type': offer.type};
+  }
+
+  @override
+  Future<Map<String, dynamic>> createAnswer() async {
+    final answer = await _pc.createAnswer();
+    return <String, dynamic>{'sdp': answer.sdp, 'type': answer.type};
+  }
+
+  @override
+  Future<void> setLocalDescription(Map<String, dynamic> desc) {
+    return _pc.setLocalDescription(
+      RTCSessionDescription(
+        desc['sdp']?.toString() ?? '',
+        desc['type']?.toString() ?? 'offer',
+      ),
+    );
+  }
+
+  @override
+  Future<void> setRemoteDescription(Map<String, dynamic> desc) {
+    return _pc.setRemoteDescription(
+      RTCSessionDescription(
+        desc['sdp']?.toString() ?? '',
+        desc['type']?.toString() ?? 'offer',
+      ),
+    );
+  }
+
+  @override
+  Future<void> addCandidate(Map<String, dynamic> candidate) {
+    return _pc.addCandidate(
+      RTCIceCandidate(
+        candidate['candidate']?.toString(),
+        candidate['sdpMid']?.toString(),
+        (candidate['sdpMLineIndex'] as num?)?.toInt(),
+      ),
+    );
+  }
+
+  @override
+  Future<void> restartIce() => _pc.restartIce();
+
+  @override
+  Future<void> setRemoteMuted(bool muted) async {
+    _remoteMuted = muted;
+    final stream = _remoteStream;
+    if (stream != null) {
+      for (final track in stream.getAudioTracks()) {
+        track.enabled = !muted;
+      }
+    }
+    if (_renderer != null) {
+      _renderer!.muted = muted;
+    }
+  }
+
+  @override
+  Future<double?> sampleLocalAudioLevel() async {
+    return _extractAudioLevel(<String>{'media-source', 'track'}, localOnly: true);
+  }
+
+  @override
+  Future<double?> sampleRemoteAudioLevel() async {
+    return _extractAudioLevel(<String>{'inbound-rtp', 'remote-inbound-rtp', 'track'});
+  }
+
+  Future<double?> _extractAudioLevel(
+    Set<String> types, {
+    bool localOnly = false,
+  }) async {
+    try {
+      final reports = await _pc.getStats();
+      double maxLevel = 0.0;
+      bool found = false;
+      for (final report in reports) {
+        if (!types.contains(report.type)) continue;
+        final values = report.values;
+        if (localOnly && report.type == 'track') {
+          if (values['remoteSource'] == true) continue;
+        }
+        final dynamic raw =
+            values['audioLevel'] ??
+            values['audioInputLevel'] ??
+            values['audioOutputLevel'];
+        if (raw is num) {
+          found = true;
+          double level = raw.toDouble();
+          // Android/older WebRTC ssrc reports may report 0..32767.
+          if (level > 1.0) {
+            level = (level / 32767.0).clamp(0.0, 1.0);
+          }
+          if (level > maxLevel) maxLevel = level;
+        }
+      }
+      return found ? maxLevel : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    _pc.onIceCandidate = null;
+    _pc.onConnectionState = null;
+    _pc.onIceConnectionState = null;
+    _pc.onTrack = null;
+    _pc.onAddStream = null;
+    try {
+      _renderer?.srcObject = null;
+      await _renderer?.dispose();
+    } catch (_) {}
+    _renderer = null;
+    try {
+      await _pc.close();
+      await _pc.dispose();
+    } catch (_) {}
+  }
+}
+
+class WebRtcVoiceMediaBackend implements VoiceMediaBackend {
+  MediaStream? _localStream;
+
+  @override
+  Future<void> openLocalMicrophone() async {
+    if (_localStream != null) return;
+    try {
+      _localStream = await navigator.mediaDevices.getUserMedia(<String, dynamic>{
+        'audio': <String, dynamic>{
+          'echoCancellation': true,
+          'noiseSuppression': true,
+          'autoGainControl': true,
+        },
+        'video': false,
+      });
+      // Always start muted until user explicitly taps to speak.
+      await setLocalMicEnabled(false);
+    } catch (e) {
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('permission') ||
+          msg.contains('notallowed') ||
+          msg.contains('denied') ||
+          msg.contains('securityerror')) {
+        throw const VoicePermissionException();
+      }
+      throw VoicePermissionException(
+        'Microphone permission needed. Enable it in system settings.',
+      );
+    }
+  }
+
+  @override
+  Future<void> setLocalMicEnabled(bool enabled) async {
+    final stream = _localStream;
+    if (stream == null) return;
+    for (final track in stream.getAudioTracks()) {
+      track.enabled = enabled;
+      if (!kIsWeb) {
+        try {
+          await Helper.setMicrophoneMute(!enabled, track);
+        } catch (_) {}
+      }
+    }
+  }
+
+  @override
+  Future<void> setSpeakerphoneOn(bool enabled) async {
+    if (kIsWeb) return;
+    try {
+      await Helper.setSpeakerphoneOn(enabled);
+    } catch (_) {}
+  }
+
+  @override
+  Future<VoicePeerSession> createPeerSession(
+    String peerUid,
+    List<Map<String, dynamic>> iceServers,
+  ) async {
+    final pc = await createPeerConnection(<String, dynamic>{
+      'iceServers': iceServers,
+      'sdpSemantics': 'unified-plan',
+    });
+    final stream = _localStream;
+    if (stream != null) {
+      for (final track in stream.getAudioTracks()) {
+        await pc.addTrack(track, stream);
+      }
+    }
+    return _WebRtcPeerSession(pc);
+  }
+
+  @override
+  Future<void> disposeLocalMedia() async {
+    final stream = _localStream;
+    _localStream = null;
+    if (stream == null) return;
+    for (final track in stream.getTracks()) {
+      try {
+        await track.stop();
+      } catch (_) {}
+    }
+    try {
+      await stream.dispose();
+    } catch (_) {}
+  }
+}
+
+/// Full-mesh in-room audio service using WebRTC and ephemeral Firestore signals.
+class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
+  static final VoiceService instance = VoiceService();
+
+  static const double kSpeakingThreshold = 0.035;
+  static const Duration kStatsPollInterval = Duration(milliseconds: 400);
+  static const Duration kSpeakingHangover = Duration(milliseconds: 900);
+  static const Duration kBackgroundLeaveDelay = Duration(seconds: 60);
+  static const Duration kPeerReconnectDelay = Duration(seconds: 3);
+  static const int kMaxReconnectAttempts = 3;
+
+  final VoiceSignalingTransport _signaling;
+  final VoiceMediaBackend _media;
+  final FirebaseAuth? _authOverride;
+  final String? Function()? _uidResolver;
+  final Duration _statsInterval;
+  final Duration _reconnectDelay;
+  final Duration _backgroundDelay;
+
+  VoiceService({
+    VoiceSignalingTransport? signaling,
+    VoiceMediaBackend? media,
+    FirebaseAuth? auth,
+    String? Function()? uidResolver,
+    Duration? statsInterval,
+    Duration? reconnectDelay,
+    Duration? backgroundDelay,
+    bool observeLifecycle = true,
+  }) : _signaling = signaling ?? FirestoreVoiceSignaling(),
+       _media = media ?? WebRtcVoiceMediaBackend(),
+       _authOverride = auth,
+       _uidResolver = uidResolver,
+       _statsInterval = statsInterval ?? kStatsPollInterval,
+       _reconnectDelay = reconnectDelay ?? kPeerReconnectDelay,
+       _backgroundDelay = backgroundDelay ?? kBackgroundLeaveDelay {
+    if (observeLifecycle) {
+      try {
+        WidgetsBinding.instance.addObserver(this);
+      } catch (_) {}
+    }
+  }
+
+  String? _activeRoomId;
+  String? _joinedUid;
+  String _joinedName = 'Player';
+  bool _isJoined = false;
+  bool _isJoining = false;
+  bool _micEnabled = false;
+  bool _speakerEnabled = true;
+
+  final Map<String, VoicePeerPresence> _peers = <String, VoicePeerPresence>{};
+  final Map<String, VoicePeerSession> _sessions = <String, VoicePeerSession>{};
+  final Map<String, String> _peerStates = <String, String>{};
+  final Map<String, bool> _mutedPeers = <String, bool>{};
+  final Map<String, bool> _isSpeaking = <String, bool>{};
+  final Map<String, DateTime> _lastSpokeAt = <String, DateTime>{};
+  final Map<String, bool> _remoteDescReady = <String, bool>{};
+  final Map<String, List<Map<String, dynamic>>> _pendingCandidates =
+      <String, List<Map<String, dynamic>>>{};
+  final Set<String> _iceRestartedPeers = <String>{};
+  final Map<String, int> _reconnectAttempts = <String, int>{};
+  final Map<String, Timer> _reconnectTimers = <String, Timer>{};
+  final Set<String> _processedSignalIds = <String>{};
+
+  StreamSubscription<List<VoicePeerPresence>>? _peersSub;
+  StreamSubscription<List<VoiceSignalMessage>>? _signalsSub;
+  Timer? _statsTimer;
+  Timer? _backgroundTimer;
+
+  bool get isJoined => _isJoined;
+  bool get isJoining => _isJoining;
+  String? get activeRoomId => _activeRoomId;
+  String? get myUid => _joinedUid ?? _resolveCurrentUid();
+  bool get micEnabled => _micEnabled;
+  bool get speakerEnabled => _speakerEnabled;
+
+  Map<String, VoicePeerPresence> get peers =>
+      Map<String, VoicePeerPresence>.unmodifiable(_peers);
+  Map<String, bool> get isSpeaking =>
+      Map<String, bool>.unmodifiable(_isSpeaking);
+  Map<String, String> get peerStates =>
+      Map<String, String>.unmodifiable(_peerStates);
+
+  bool isPeerMuted(String uid) => _mutedPeers[uid] == true;
+
+  bool isPeerInVoice(String uid) {
+    if (uid.startsWith('sample_')) return false;
+    if (_isJoined && uid == _joinedUid) return true;
+    return _peers.containsKey(uid);
+  }
+
+  bool isPeerMicOn(String uid) {
+    if (!_isJoined) return false;
+    if (uid == _joinedUid) return _micEnabled;
+    final peer = _peers[uid];
+    if (peer == null) return false;
+    return peer.micOn && !isPeerMuted(uid);
+  }
+
+  /// Non-sensitive connection state summary for Developer Mode debug overlay.
+  String get peerDebugSummary {
+    if (!_isJoined) return 'voice: off';
+    if (_peerStates.isEmpty) {
+      return 'voice: joined (${_micEnabled ? 'mic on' : 'muted'}, 0 peers)';
+    }
+    final items = _peers.entries.map((entry) {
+      final state = _peerStates[entry.key] ?? 'new';
+      return '${entry.value.name}:$state';
+    }).toList();
+    return 'voice: ${items.join(' · ')}';
+  }
+
+  String? _resolveCurrentUid() {
+    if (_uidResolver != null) return _uidResolver();
+    try {
+      return (_authOverride ?? FirebaseAuth.instance).currentUser?.uid;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _resolveCurrentName(String? overrideName) {
+    if (overrideName != null && overrideName.trim().isNotEmpty) {
+      return overrideName.trim();
+    }
+    try {
+      final name = (_authOverride ?? FirebaseAuth.instance)
+          .currentUser
+          ?.displayName
+          ?.trim();
+      if (name != null && name.isNotEmpty) return name;
+    } catch (_) {}
+    return 'Player';
+  }
+
+  Future<void> joinVoice(String roomId, {String? playerName}) async {
+    final String? uid = _resolveCurrentUid();
+    if (uid == null || uid.isEmpty || uid.startsWith('sample_')) {
+      return;
+    }
+    if (_isJoined && _activeRoomId == roomId && _joinedUid == uid) {
+      return;
+    }
+    if (_isJoining) return;
+
+    if (_isJoined) {
+      await leaveVoice();
+    }
+
+    _isJoining = true;
+    notifyListeners();
+
+    try {
+      await _media.openLocalMicrophone();
+      _micEnabled = false;
+      _speakerEnabled = true;
+      await _media.setLocalMicEnabled(false);
+      await _media.setSpeakerphoneOn(true);
+
+      _activeRoomId = roomId;
+      _joinedUid = uid;
+      _joinedName = _resolveCurrentName(playerName);
+      _isJoined = true;
+
+      await _signaling.setPeerPresence(
+        roomId,
+        uid,
+        name: _joinedName,
+        micOn: false,
+      );
+
+      _peersSub = _signaling
+          .watchPeers(roomId)
+          .listen((peersList) => unawaited(_handlePeersUpdated(peersList)));
+      _signalsSub = _signaling
+          .watchSignals(roomId, uid)
+          .listen((signals) => unawaited(_handleSignals(signals)));
+
+      _statsTimer?.cancel();
+      _statsTimer = Timer.periodic(_statsInterval, (_) {
+        unawaited(_pollAudioLevels());
+      });
+    } catch (e) {
+      await _cleanupLocalOnly();
+      rethrow;
+    } finally {
+      _isJoining = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setMicEnabled(bool enabled) async {
+    if (!_isJoined || _activeRoomId == null || _joinedUid == null) return;
+    _micEnabled = enabled;
+    if (!enabled) {
+      _isSpeaking[_joinedUid!] = false;
+    }
+    await _media.setLocalMicEnabled(enabled);
+    await _signaling.updateMicState(_activeRoomId!, _joinedUid!, enabled);
+    notifyListeners();
+  }
+
+  Future<void> setSpeakerEnabled(bool enabled) async {
+    _speakerEnabled = enabled;
+    await _media.setSpeakerphoneOn(enabled);
+    for (final entry in _sessions.entries) {
+      final bool muted = !enabled || isPeerMuted(entry.key);
+      await entry.value.setRemoteMuted(muted);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setPeerMuted(String peerUid, bool muted) async {
+    _mutedPeers[peerUid] = muted;
+    final session = _sessions[peerUid];
+    if (session != null) {
+      await session.setRemoteMuted(!_speakerEnabled || muted);
+    }
+    if (muted) {
+      _isSpeaking[peerUid] = false;
+    }
+    notifyListeners();
+  }
+
+  Future<void> togglePeerMuted(String peerUid) {
+    return setPeerMuted(peerUid, !isPeerMuted(peerUid));
+  }
+
+  Future<void> _handlePeersUpdated(List<VoicePeerPresence> peersList) async {
+    if (!_isJoined || _activeRoomId == null || _joinedUid == null) return;
+
+    final nextPeers = <String, VoicePeerPresence>{};
+    for (final peer in peersList) {
+      if (peer.uid.startsWith('sample_')) continue;
+      if (peer.uid == _joinedUid) continue;
+      nextPeers[peer.uid] = peer;
+    }
+
+    // Remove peers that left voice.
+    final removedUids = _peers.keys
+        .where((id) => !nextPeers.containsKey(id))
+        .toList();
+    for (final uid in removedUids) {
+      _peers.remove(uid);
+      await _dropPeerSession(uid);
+    }
+
+    // Add or update active peers.
+    for (final entry in nextPeers.entries) {
+      final bool isNew = !_peers.containsKey(entry.key);
+      _peers[entry.key] = entry.value;
+      if (!entry.value.micOn) {
+        _isSpeaking[entry.key] = false;
+      }
+      if (isNew) {
+        await _connectToPeer(entry.key);
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> _connectToPeer(String peerUid) async {
+    final String? roomId = _activeRoomId;
+    final String? myId = _joinedUid;
+    if (!_isJoined || roomId == null || myId == null) return;
+    if (peerUid.startsWith('sample_') || peerUid == myId) return;
+
+    await _dropPeerSession(peerUid, keepReconnectCount: true);
+
+    final session = await _media.createPeerSession(
+      peerUid,
+      buildVoiceIceServers(),
+    );
+    _sessions[peerUid] = session;
+    _peerStates[peerUid] = 'connecting';
+    _remoteDescReady[peerUid] = false;
+    _pendingCandidates[peerUid] = <Map<String, dynamic>>[];
+
+    await session.setRemoteMuted(!_speakerEnabled || isPeerMuted(peerUid));
+
+    session.onIceCandidate = (candidate) {
+      if (!_isJoined || _activeRoomId != roomId) return;
+      unawaited(
+        _signaling.sendSignal(
+          roomId,
+          from: myId,
+          to: peerUid,
+          type: 'candidate',
+          payload: candidate,
+        ),
+      );
+    };
+
+    session.onConnectionState = (state) => _handlePeerState(peerUid, state);
+    session.onIceConnectionState = (state) => _handlePeerState(peerUid, state);
+
+    // Lexicographically smaller UID initiates the WebRTC offer.
+    if (myId.compareTo(peerUid) < 0) {
+      await _sendOffer(roomId, myId, peerUid, session);
+    }
+  }
+
+  Future<void> _sendOffer(
+    String roomId,
+    String myId,
+    String peerUid,
+    VoicePeerSession session, {
+    bool iceRestart = false,
+  }) async {
+    try {
+      final offer = await session.createOffer(iceRestart: iceRestart);
+      await session.setLocalDescription(offer);
+      await _signaling.sendSignal(
+        roomId,
+        from: myId,
+        to: peerUid,
+        type: 'offer',
+        payload: offer,
+      );
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('VoiceService offer failed: $e');
+      }
+    }
+  }
+
+  void _handlePeerState(String peerUid, String state) {
+    if (!_isJoined || !_peers.containsKey(peerUid)) return;
+    _peerStates[peerUid] = state;
+
+    if (state == 'connected') {
+      _iceRestartedPeers.remove(peerUid);
+      _reconnectAttempts.remove(peerUid);
+      _reconnectTimers.remove(peerUid)?.cancel();
+    } else if (state == 'failed' || state == 'disconnected') {
+      unawaited(_attemptReconnect(peerUid));
+    }
+    notifyListeners();
+  }
+
+  Future<void> _attemptReconnect(String peerUid) async {
+    if (!_isJoined || !_peers.containsKey(peerUid)) return;
+    final roomId = _activeRoomId;
+    final myId = _joinedUid;
+    final session = _sessions[peerUid];
+    if (roomId == null || myId == null || session == null) return;
+
+    // First failure triggers one ICE restart in place.
+    if (!_iceRestartedPeers.contains(peerUid)) {
+      _iceRestartedPeers.add(peerUid);
+      try {
+        await session.restartIce();
+        if (myId.compareTo(peerUid) < 0) {
+          await _sendOffer(roomId, myId, peerUid, session, iceRestart: true);
+        }
+      } catch (_) {}
+      return;
+    }
+
+    // Subsequent failures drop and recreate after 3s, up to 3 attempts.
+    if (_reconnectTimers.containsKey(peerUid)) return;
+    final int attempts = _reconnectAttempts[peerUid] ?? 0;
+    if (attempts >= kMaxReconnectAttempts) return;
+
+    _reconnectAttempts[peerUid] = attempts + 1;
+    _reconnectTimers[peerUid] = Timer(_reconnectDelay, () {
+      _reconnectTimers.remove(peerUid);
+      if (_isJoined && _peers.containsKey(peerUid)) {
+        _iceRestartedPeers.remove(peerUid);
+        unawaited(_connectToPeer(peerUid));
+      }
+    });
+  }
+
+  Future<void> _handleSignals(List<VoiceSignalMessage> signals) async {
+    final String? roomId = _activeRoomId;
+    final String? myId = _joinedUid;
+    if (!_isJoined || roomId == null || myId == null) return;
+
+    for (final signal in signals) {
+      if (!_processedSignalIds.add(signal.id)) continue;
+      try {
+        await _processSingleSignal(roomId, myId, signal);
+      } finally {
+        await _signaling.deleteSignal(roomId, signal.id);
+      }
+    }
+  }
+
+  Future<void> _processSingleSignal(
+    String roomId,
+    String myId,
+    VoiceSignalMessage signal,
+  ) async {
+    final String fromUid = signal.from;
+    if (fromUid.isEmpty || fromUid == myId || fromUid.startsWith('sample_')) {
+      return;
+    }
+
+    if (!_sessions.containsKey(fromUid) && _peers.containsKey(fromUid)) {
+      await _connectToPeer(fromUid);
+    }
+
+    final session = _sessions[fromUid];
+    if (session == null) {
+      if (signal.type == 'candidate') {
+        _pendingCandidates
+            .putIfAbsent(fromUid, () => <Map<String, dynamic>>[])
+            .add(signal.payload);
+      }
+      return;
+    }
+
+    if (signal.type == 'offer') {
+      await session.setRemoteDescription(signal.payload);
+      _remoteDescReady[fromUid] = true;
+      await _flushPendingCandidates(fromUid, session);
+      final answer = await session.createAnswer();
+      await session.setLocalDescription(answer);
+      await _signaling.sendSignal(
+        roomId,
+        from: myId,
+        to: fromUid,
+        type: 'answer',
+        payload: answer,
+      );
+    } else if (signal.type == 'answer') {
+      await session.setRemoteDescription(signal.payload);
+      _remoteDescReady[fromUid] = true;
+      await _flushPendingCandidates(fromUid, session);
+    } else if (signal.type == 'candidate') {
+      if (_remoteDescReady[fromUid] == true) {
+        await session.addCandidate(signal.payload);
+      } else {
+        _pendingCandidates
+            .putIfAbsent(fromUid, () => <Map<String, dynamic>>[])
+            .add(signal.payload);
+      }
+    }
+  }
+
+  Future<void> _flushPendingCandidates(
+    String peerUid,
+    VoicePeerSession session,
+  ) async {
+    final queued = _pendingCandidates.remove(peerUid);
+    if (queued == null || queued.isEmpty) return;
+    for (final candidate in queued) {
+      await session.addCandidate(candidate);
+    }
+  }
+
+  Future<void> _pollAudioLevels() async {
+    if (!_isJoined || _joinedUid == null) return;
+    final now = DateTime.now();
+    bool changed = false;
+
+    // Sample local speaking level from any active peer connection when mic is unmuted.
+    final myId = _joinedUid!;
+    if (!_micEnabled) {
+      if (_isSpeaking[myId] == true) {
+        _isSpeaking[myId] = false;
+        changed = true;
+      }
+    } else if (_sessions.isNotEmpty) {
+      final level = await _sessions.values.first.sampleLocalAudioLevel();
+      if (_updateSpeakingFlag(myId, level, now)) {
+        changed = true;
+      }
+    }
+
+    // Sample remote speaking levels per peer.
+    for (final entry in _sessions.entries) {
+      final peerUid = entry.key;
+      final peer = _peers[peerUid];
+      final bool allowed =
+          peer != null &&
+          peer.micOn &&
+          _speakerEnabled &&
+          !isPeerMuted(peerUid);
+      if (!allowed) {
+        if (_isSpeaking[peerUid] == true) {
+          _isSpeaking[peerUid] = false;
+          changed = true;
+        }
+        continue;
+      }
+      final level = await entry.value.sampleRemoteAudioLevel();
+      if (_updateSpeakingFlag(peerUid, level, now)) {
+        changed = true;
+      }
+    }
+
+    if (changed) notifyListeners();
+  }
+
+  bool _updateSpeakingFlag(String uid, double? level, DateTime now) {
+    final bool prev = _isSpeaking[uid] == true;
+    bool next = prev;
+    if (level != null && level >= kSpeakingThreshold) {
+      _lastSpokeAt[uid] = now;
+      next = true;
+    } else {
+      final last = _lastSpokeAt[uid];
+      next = last != null && now.difference(last) <= kSpeakingHangover;
+    }
+    if (next != prev) {
+      _isSpeaking[uid] = next;
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _dropPeerSession(
+    String peerUid, {
+    bool keepReconnectCount = false,
+  }) async {
+    _reconnectTimers.remove(peerUid)?.cancel();
+    _iceRestartedPeers.remove(peerUid);
+    if (!keepReconnectCount) {
+      _reconnectAttempts.remove(peerUid);
+    }
+    _remoteDescReady.remove(peerUid);
+    _pendingCandidates.remove(peerUid);
+    _peerStates.remove(peerUid);
+    _isSpeaking.remove(peerUid);
+    _lastSpokeAt.remove(peerUid);
+    final session = _sessions.remove(peerUid);
+    if (session != null) {
+      await session.dispose();
+    }
+  }
+
+  Future<void> leaveVoice() async {
+    final roomId = _activeRoomId;
+    final uid = _joinedUid;
+
+    await _cleanupLocalOnly();
+
+    if (roomId != null && uid != null) {
+      await _signaling.removePeerPresence(roomId, uid);
+      await _signaling.deleteSignalsFrom(roomId, uid);
+    }
+    notifyListeners();
+  }
+
+  Future<void> _cleanupLocalOnly() async {
+    _backgroundTimer?.cancel();
+    _backgroundTimer = null;
+    _statsTimer?.cancel();
+    _statsTimer = null;
+    await _peersSub?.cancel();
+    _peersSub = null;
+    await _signalsSub?.cancel();
+    _signalsSub = null;
+
+    final sessionList = _sessions.values.toList();
+    _sessions.clear();
+    for (final session in sessionList) {
+      await session.dispose();
+    }
+
+    for (final timer in _reconnectTimers.values) {
+      timer.cancel();
+    }
+    _reconnectTimers.clear();
+    _peers.clear();
+    _peerStates.clear();
+    _mutedPeers.clear();
+    _isSpeaking.clear();
+    _lastSpokeAt.clear();
+    _remoteDescReady.clear();
+    _pendingCandidates.clear();
+    _iceRestartedPeers.clear();
+    _reconnectAttempts.clear();
+    _processedSignalIds.clear();
+
+    await _media.disposeLocalMedia();
+    _isJoined = false;
+    _micEnabled = false;
+    _activeRoomId = null;
+    _joinedUid = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_isJoined) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _backgroundTimer ??= Timer(_backgroundDelay, () {
+        unawaited(leaveVoice());
+      });
+    } else if (state == AppLifecycleState.resumed) {
+      _backgroundTimer?.cancel();
+      _backgroundTimer = null;
+    }
+  }
+}

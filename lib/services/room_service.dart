@@ -2,10 +2,10 @@ import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 
 import '../models/economy.dart';
 import '../models/game_role.dart';
+import '../utils/dev_mode.dart';
 import 'role_service.dart';
 
 class RoomService {
@@ -146,11 +146,21 @@ class RoomService {
   }
 
   Future<void> addSamplePlayers({required String roomId}) async {
-    if (!kDebugMode) {
-      throw Exception('Sample players can only be added in debug mode.');
+    if (!DevMode.isEnabled) {
+      throw Exception('Developer mode must be enabled to add sample players.');
     }
 
+    final user = _auth.currentUser;
     final roomRef = _firestore.collection('rooms').doc(roomId);
+    final roomSnap = await roomRef.get();
+    final roomData = roomSnap.data();
+    if (!roomSnap.exists || roomData == null) {
+      throw Exception('Room does not exist.');
+    }
+    if (user == null || roomData['hostId'] != user.uid) {
+      throw Exception('Only the host can add sample players.');
+    }
+
     final existingSnapshot = await roomRef.collection('players').get();
     final int freeSlots = 6 - existingSnapshot.docs.length;
 
@@ -242,7 +252,7 @@ class RoomService {
 
     final allPaid = players.every((player) {
       final data = player.data();
-      if (kDebugMode && player.id.startsWith('sample_')) {
+      if (DevMode.isEnabled && player.id.startsWith('sample_')) {
         return true;
       }
       return data['paid'] == true;

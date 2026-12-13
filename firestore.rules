@@ -147,6 +147,17 @@ service cloud.firestore {
       match /rounds/{roundId} {
         allow read, write: if isMember(roomId);
       }
+      match /voicePeers/{uid} {
+        allow read: if isMember(roomId);
+        allow create, update, delete: if isMember(roomId) && request.auth.uid == uid;
+      }
+      match /voiceSignals/{signalId} {
+        allow create: if isMember(roomId)
+          && request.resource.data.from == request.auth.uid;
+        allow read, delete: if isMember(roomId)
+          && resource.data.to == request.auth.uid;
+        allow update: if false;
+      }
     }
   }
 }
