@@ -279,7 +279,10 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
           builder: (context, _) {
             final bool isSpeaking =
                 _voiceService.isSpeaking[doc.id] == true;
-            final bool showMicOff = !_voiceService.isPeerMicOn(doc.id);
+            final SeatVoiceStatus voiceStatus = _voiceService.seatVoiceStatus(
+              doc.id,
+              selfUidOverride: myUid,
+            );
             final bool canMutePeer =
                 !isMe &&
                 _voiceService.isJoined &&
@@ -293,7 +296,7 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
                   ? NotebookHatchStyle.green
                   : (isMe ? NotebookHatchStyle.blue : NotebookHatchStyle.none),
               isSpeaking: isSpeaking,
-              showMicOff: showMicOff,
+              voiceStatus: voiceStatus,
               onTap: (isMe && picked) ? () => _openSecretRoleModal(doc.id) : null,
               onLongPress: canMutePeer
                   ? () {
@@ -397,7 +400,19 @@ class _CardSelectionWidgetState extends State<CardSelectionWidget> {
           ),
           seatWidgets: seatWidgets,
         ),
-        VoiceDebugLine(voiceService: _voiceService),
+        RoomVoiceChip(
+          roomId: widget.roomId,
+          voiceService: _voiceService,
+          currentUid: myUid,
+          selfDisplayName: PlayerSessionStore.effectiveName,
+          players: [
+            for (final d in widget.playerDocs)
+              RoomVoicePlayer(
+                uid: d.id,
+                name: (d.data()['name'] as String?) ?? 'Player',
+              ),
+          ],
+        ),
       ],
     );
   }

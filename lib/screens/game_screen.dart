@@ -70,11 +70,22 @@ class _GameScreenState extends State<GameScreen> {
   void initState() {
     super.initState();
     DevMode.enabled.addListener(_handleDevModeChanged);
+    _voiceService.observeRoom(widget.roomId);
+  }
+
+  @override
+  void didUpdateWidget(covariant GameScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId) {
+      unawaited(_voiceService.stopObservingRoom(oldWidget.roomId));
+      _voiceService.observeRoom(widget.roomId);
+    }
   }
 
   @override
   void dispose() {
     DevMode.enabled.removeListener(_handleDevModeChanged);
+    unawaited(_voiceService.stopObservingRoom(widget.roomId));
     unawaited(_voiceService.leaveVoice());
     super.dispose();
   }
@@ -733,7 +744,10 @@ class _GameScreenState extends State<GameScreen> {
           animation: _voiceService,
           builder: (context, _) {
             final bool isSpeaking = _voiceService.isSpeaking[doc.id] == true;
-            final bool showMicOff = !_voiceService.isPeerMicOn(doc.id);
+            final SeatVoiceStatus voiceStatus = _voiceService.seatVoiceStatus(
+              doc.id,
+              selfUidOverride: activePlayerId,
+            );
             final bool canMutePeer =
                 !isSelf &&
                 _voiceService.isJoined &&
@@ -746,7 +760,7 @@ class _GameScreenState extends State<GameScreen> {
               hatch: hatch,
               backgroundColor: backgroundColor,
               isSpeaking: isSpeaking,
-              showMicOff: showMicOff,
+              voiceStatus: voiceStatus,
               onTap: onTap,
               onLongPress: canMutePeer
                   ? () {
@@ -898,7 +912,19 @@ class _GameScreenState extends State<GameScreen> {
           ),
           seatWidgets: seatWidgets,
         ),
-        VoiceDebugLine(voiceService: _voiceService),
+        RoomVoiceChip(
+          roomId: widget.roomId,
+          voiceService: _voiceService,
+          currentUid: activePlayerId,
+          selfDisplayName: myName,
+          players: [
+            for (final d in playerDocs)
+              RoomVoicePlayer(
+                uid: d.id,
+                name: (d.data()['name'] as String?) ?? 'Player',
+              ),
+          ],
+        ),
       ],
     );
   }
@@ -1009,7 +1035,7 @@ class _GameScreenState extends State<GameScreen> {
         if (isFinalScore) ...[
           if (_claimFailed)
             Positioned(
-              left: 602,
+              left: 102,
               top: 336,
               width: 140,
               height: 44,
@@ -1120,7 +1146,19 @@ class _GameScreenState extends State<GameScreen> {
               ),
             ),
         ],
-        VoiceDebugLine(voiceService: _voiceService),
+        RoomVoiceChip(
+          roomId: widget.roomId,
+          voiceService: _voiceService,
+          currentUid: activePlayerId,
+          selfDisplayName: activeName,
+          players: [
+            for (final d in playerDocs)
+              RoomVoicePlayer(
+                uid: d.id,
+                name: (d.data()['name'] as String?) ?? 'Player',
+              ),
+          ],
+        ),
       ],
     );
   }

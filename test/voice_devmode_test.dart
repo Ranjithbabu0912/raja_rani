@@ -740,4 +740,189 @@ void main() {
       await tester.runAsync(signaling.dispose);
     });
   });
+
+  group('Seat mic indicator, Voice N/6 chip, and Voice dialog', () {
+    testWidgets('TableSeatCard renders live, muted, and notInVoice mic icons cleanly next to long names at 640x300, 844x390, 932x430', (
+      tester,
+    ) async {
+      for (final size in const [
+        Size(640, 300),
+        Size(844, 390),
+        Size(932, 430),
+      ]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: NotebookStage(
+              children: [
+                TableLayout(
+                  tableHatch: NotebookHatchStyle.yellow,
+                  tableChild: Center(child: Text('TABLE')),
+                  seatWidgets: {
+                    TableSeatSlot.bottom: TableSeatCard(
+                      name: 'VeryLongPlayerName16',
+                      badgeText: 'YOU',
+                      subtitle: 'Bottom seat',
+                      voiceStatus: SeatVoiceStatus.live,
+                    ),
+                    TableSeatSlot.lowerLeft: TableSeatCard(
+                      name: 'Priya',
+                      badgeText: 'IN PLAY',
+                      subtitle: 'Waiting',
+                      voiceStatus: SeatVoiceStatus.muted,
+                    ),
+                    TableSeatSlot.upperLeft: TableSeatCard(
+                      name: 'Karthik',
+                      badgeText: 'IN PLAY',
+                      subtitle: 'Waiting',
+                      voiceStatus: SeatVoiceStatus.notInVoice,
+                    ),
+                    TableSeatSlot.top: TableSeatCard(
+                      name: 'Meera',
+                      voiceStatus: SeatVoiceStatus.live,
+                    ),
+                    TableSeatSlot.upperRight: TableSeatCard(
+                      name: 'Vikram',
+                      voiceStatus: SeatVoiceStatus.muted,
+                    ),
+                    TableSeatSlot.lowerRight: TableSeatCard(
+                      name: 'Divya',
+                      voiceStatus: SeatVoiceStatus.notInVoice,
+                    ),
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.bySemanticsLabel('Mic live'), findsNWidgets(2));
+        expect(find.bySemanticsLabel('Mic muted'), findsNWidgets(2));
+        expect(find.bySemanticsLabel('Not in voice'), findsNWidgets(2));
+        expect(tester.takeException(), isNull);
+      }
+
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    testWidgets('Voice N/6 chip is visible to non-dev users, updates 0/6 -> 3/6, and opens Voice dialog with statuses and per-player mute', (
+      tester,
+    ) async {
+      DevMode.resetForTest(unlockedValue: false, enabledValue: false);
+
+      final signaling = _FakeVoiceSignaling();
+      final media = _FakeMediaBackend();
+      final voice = VoiceService(
+        signaling: signaling,
+        media: media,
+        uidResolver: () => 'u1',
+        observeLifecycle: false,
+      );
+
+      const players = [
+        RoomVoicePlayer(uid: 'u1', name: 'Arjun'),
+        RoomVoicePlayer(uid: 'u2', name: 'Priya'),
+        RoomVoicePlayer(uid: 'u3', name: 'Karthik'),
+        RoomVoicePlayer(uid: 'u4', name: 'Meera'),
+        RoomVoicePlayer(uid: 'u5', name: 'Vikram'),
+        RoomVoicePlayer(uid: 'u6', name: 'Divya'),
+      ];
+
+      voice.observeRoom('RMVOICE');
+
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NotebookStage(
+            children: [
+              RoomVoiceChip(
+                roomId: 'RMVOICE',
+                players: players,
+                voiceService: voice,
+                currentUid: 'u1',
+                selfDisplayName: 'Arjun',
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Visible even when DevMode is OFF; starts at 0/6.
+      expect(find.text('Voice 0/6'), findsOneWidget);
+
+      // Join voice as u1 and have u2 (micOn: true), u3 (micOn: false) in voice.
+      await voice.joinVoice('RMVOICE', playerName: 'Arjun');
+      signaling.emitPeers([
+        const VoicePeerPresence(uid: 'u1', name: 'Arjun', micOn: false),
+        const VoicePeerPresence(uid: 'u2', name: 'Priya', micOn: true),
+        const VoicePeerPresence(uid: 'u3', name: 'Karthik', micOn: false),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      voice.debugSetSpeakingForTest('u2', true);
+      await tester.pump();
+
+      expect(find.text('Voice 3/6'), findsOneWidget);
+
+      // Tap Voice 3/6 chip to open the "Voice" dialog.
+      await tester.tap(find.text('Voice 3/6'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Voice'), findsOneWidget);
+      expect(find.text('Arjun (you)'), findsOneWidget);
+      expect(find.text('Priya'), findsOneWidget);
+      expect(find.text('Karthik'), findsOneWidget);
+      expect(find.text('Meera'), findsOneWidget);
+      expect(find.text('Vikram'), findsOneWidget);
+      expect(find.text('Divya'), findsOneWidget);
+
+      // Verify exact status words: speaking (u2), muted (u1, u3), not in voice (u4..u6).
+      expect(find.text('speaking'), findsOneWidget);
+      expect(find.text('muted'), findsNWidgets(2));
+      expect(find.text('not in voice'), findsNWidgets(3));
+
+      // Unmute self -> u1 status becomes 'connected'.
+      await voice.setMicEnabled(true);
+      await tester.pump();
+      expect(find.text('connected'), findsOneWidget);
+
+      // DevMode debug lines inside dialog are hidden when DevMode is OFF.
+      expect(find.textContaining('voice:'), findsNothing);
+
+      // Toggle per-player local mute for Priya ('Mute' -> 'Muted').
+      expect(voice.isPeerMuted('u2'), isFalse);
+      await tester.tap(find.byKey(const ValueKey<String>('voice_mute_u2')));
+      await tester.pump();
+      expect(voice.isPeerMuted('u2'), isTrue);
+      expect(find.text('Muted'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Bottom button shows 'Leave voice' while joined -> tap leaves and shows 'Join voice'.
+      expect(find.text('Leave voice'), findsOneWidget);
+      await tester.runAsync(() async {
+        await voice.leaveVoice();
+      });
+      await tester.pump();
+      expect(find.text('Join voice'), findsOneWidget);
+
+      // Enable DevMode -> connection debug line appears inside the Voice dialog.
+      DevMode.resetForTest(unlockedValue: true, enabledValue: true);
+      await tester.pump();
+      expect(find.textContaining('voice:'), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await voice.stopObservingRoom('RMVOICE');
+        await signaling.dispose();
+      });
+    });
+  });
 }

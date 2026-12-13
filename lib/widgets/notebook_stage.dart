@@ -2012,7 +2012,7 @@ class TableSeatCard extends StatefulWidget {
   final VoidCallback? onLongPress;
   final bool isEmpty;
   final bool isSpeaking;
-  final bool showMicOff;
+  final SeatVoiceStatus voiceStatus;
 
   const TableSeatCard({
     super.key,
@@ -2028,7 +2028,7 @@ class TableSeatCard extends StatefulWidget {
     this.onLongPress,
     this.isEmpty = false,
     this.isSpeaking = false,
-    this.showMicOff = false,
+    this.voiceStatus = SeatVoiceStatus.notInVoice,
   });
 
   @override
@@ -2095,90 +2095,78 @@ class _TableSeatCardState extends State<TableSeatCard>
       );
     }
 
-    final Widget card = Stack(
-      clipBehavior: Clip.none,
-      children: [
-        NotebookCard(
-          hatch: widget.hatch,
-          backgroundColor: widget.backgroundColor,
-          borderColor: widget.isSpeaking
-              ? AppColors.penGreen
-              : widget.borderColor,
-          borderWidth: widget.isSpeaking ? 3.0 : widget.borderWidth,
-          shadowOffset: const Offset(2, 3),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          onTap: widget.onTap,
-          onLongPress: widget.onLongPress,
-          child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (widget.badgeText != null &&
-                      widget.badgeText!.isNotEmpty) ...[
-                    Text(
-                      widget.badgeText!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.kalam(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: widget.badgeColor,
-                        height: 1.0,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                  ],
-                  Text(
+    final Widget card = NotebookCard(
+      hatch: widget.hatch,
+      backgroundColor: widget.backgroundColor,
+      borderColor: widget.isSpeaking
+          ? AppColors.penGreen
+          : widget.borderColor,
+      borderWidth: widget.isSpeaking ? 3.0 : widget.borderWidth,
+      shadowOffset: const Offset(2, 3),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (widget.badgeText != null && widget.badgeText!.isNotEmpty) ...[
+              Text(
+                widget.badgeText!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.kalam(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                  color: widget.badgeColor,
+                  height: 1.0,
+                ),
+              ),
+              const SizedBox(height: 1),
+            ],
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
                     widget.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    softWrap: false,
                     textAlign: TextAlign.center,
                     style: GoogleFonts.patrickHand(
-                      fontSize: 14,
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w700,
                       color: AppColors.inkNavy,
                       height: 1.05,
                     ),
                   ),
-                  if (widget.subtitle != null &&
-                      widget.subtitle!.isNotEmpty) ...[
-                    const SizedBox(height: 1),
-                    Text(
-                      widget.subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.caveat(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.captionGrey,
-                        height: 1.0,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+                ),
+                const SizedBox(width: 4),
+                VoiceMicStatusIcon(status: widget.voiceStatus, size: 16),
+              ],
             ),
-          ),
-        ),
-        if (widget.showMicOff)
-          const Positioned(
-            top: 4,
-            right: 5,
-            child: IgnorePointer(
-              child: SizedBox(
-                width: 13,
-                height: 13,
-                child: CustomPaint(
-                  painter: _NotebookIconPainter(NotebookIconType.micOff),
+            if (widget.subtitle != null && widget.subtitle!.isNotEmpty) ...[
+              const SizedBox(height: 1),
+              Text(
+                widget.subtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.caveat(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.captionGrey,
+                  height: 1.0,
                 ),
               ),
-            ),
-          ),
-      ],
+            ],
+          ],
+        ),
+      ),
     );
 
     if (!widget.isSpeaking) return card;
@@ -2489,34 +2477,12 @@ class _TopBarVoiceButtons extends StatelessWidget {
               onTap: () async {
                 if (voiceService.isJoining) return;
                 if (!voiceService.isJoined) {
-                  final targetRoomId = roomId;
-                  if (targetRoomId == null || targetRoomId.isEmpty) return;
-                  try {
-                    await voiceService.joinVoice(
-                      targetRoomId,
-                      playerName: playerName,
-                    );
-                    await voiceService.setMicEnabled(true);
-                  } on VoicePermissionException catch (e) {
-                    if (context.mounted) {
-                      showNotebookSnackBar(
-                        context,
-                        e.message,
-                        isError: true,
-                        actionLabel: (!kIsWeb && e.permanentlyDenied)
-                            ? 'Open Settings'
-                            : null,
-                        onAction: (!kIsWeb && e.permanentlyDenied)
-                            ? () => voiceService.openMicrophoneSettings()
-                            : null,
-                      );
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      final msg = e.toString().replaceFirst('Exception: ', '');
-                      showNotebookSnackBar(context, msg, isError: true);
-                    }
-                  }
+                  await _joinVoiceWithFeedback(
+                    context,
+                    voiceService,
+                    roomId,
+                    playerName,
+                  );
                 } else {
                   await voiceService.setMicEnabled(!voiceService.micEnabled);
                 }
@@ -2525,6 +2491,8 @@ class _TopBarVoiceButtons extends StatelessWidget {
                   ? () => showVoiceParticipantsDialog(
                       context,
                       voiceService: voiceService,
+                      roomId: roomId,
+                      selfDisplayName: playerName,
                     )
                   : null,
             ),
@@ -2554,29 +2522,201 @@ class _TopBarVoiceButtons extends StatelessWidget {
   }
 }
 
-/// Dialog opened on long-press of the mic button or a remote seat to mute peers
-/// individually or leave the voice channel.
+/// Player entry passed to the "Voice" participants dialog and "Voice N/6" chip.
+class RoomVoicePlayer {
+  final String uid;
+  final String name;
+
+  const RoomVoicePlayer({required this.uid, required this.name});
+}
+
+/// Hand-drawn 3-state mic icon (`live` green, `muted` navy+red slash,
+/// `notInVoice` faded grey). No emoji.
+class VoiceMicStatusIcon extends StatelessWidget {
+  final SeatVoiceStatus status;
+  final double size;
+
+  const VoiceMicStatusIcon({
+    super.key,
+    required this.status,
+    this.size = 16,
+  });
+
+  String get _semanticLabel {
+    switch (status) {
+      case SeatVoiceStatus.live:
+        return 'Mic live';
+      case SeatVoiceStatus.muted:
+        return 'Mic muted';
+      case SeatVoiceStatus.notInVoice:
+        return 'Not in voice';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: _semanticLabel,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(painter: VoiceMicStatusPainter(status)),
+      ),
+    );
+  }
+}
+
+/// Painter for [VoiceMicStatusIcon], exposed so widget tests can verify the
+/// rendered state color/slash cleanly.
+class VoiceMicStatusPainter extends CustomPainter {
+  final SeatVoiceStatus status;
+
+  const VoiceMicStatusPainter(this.status);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Color color;
+    switch (status) {
+      case SeatVoiceStatus.live:
+        color = AppColors.penGreen;
+      case SeatVoiceStatus.muted:
+        color = AppColors.inkNavy;
+      case SeatVoiceStatus.notInVoice:
+        color = AppColors.captionGrey.withValues(alpha: 0.45);
+    }
+
+    final stroke = Paint()
+      ..color = color
+      ..strokeWidth = 1.85
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final r = math.min(cx, cy);
+
+    final micBody = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(cx, cy - r * 0.16),
+        width: r * 0.56,
+        height: r * 0.86,
+      ),
+      Radius.circular(r * 0.28),
+    );
+    canvas.drawRRect(micBody, stroke);
+    canvas.drawArc(
+      Rect.fromCenter(
+        center: Offset(cx, cy - r * 0.08),
+        width: r * 1.00,
+        height: r * 0.94,
+      ),
+      0.12,
+      math.pi - 0.24,
+      false,
+      stroke,
+    );
+    canvas.drawLine(
+      Offset(cx, cy + r * 0.39),
+      Offset(cx, cy + r * 0.72),
+      stroke,
+    );
+    canvas.drawLine(
+      Offset(cx - r * 0.34, cy + r * 0.72),
+      Offset(cx + r * 0.34, cy + r * 0.72),
+      stroke,
+    );
+
+    if (status == SeatVoiceStatus.muted) {
+      final slash = Paint()
+        ..color = AppColors.warningRed
+        ..strokeWidth = 2.1
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+      canvas.drawLine(
+        Offset(cx - r * 0.66, cy + r * 0.66),
+        Offset(cx + r * 0.66, cy - r * 0.66),
+        slash,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant VoiceMicStatusPainter oldDelegate) =>
+      oldDelegate.status != status;
+}
+
+Future<void> _joinVoiceWithFeedback(
+  BuildContext context,
+  VoiceService voiceService,
+  String? roomId,
+  String playerName,
+) async {
+  if (voiceService.isJoining) return;
+  if (roomId == null || roomId.isEmpty) return;
+  try {
+    await voiceService.joinVoice(roomId, playerName: playerName);
+    await voiceService.setMicEnabled(true);
+  } on VoicePermissionException catch (e) {
+    if (context.mounted) {
+      showNotebookSnackBar(
+        context,
+        e.message,
+        isError: true,
+        actionLabel: (!kIsWeb && e.permanentlyDenied) ? 'Open Settings' : null,
+        onAction: (!kIsWeb && e.permanentlyDenied)
+            ? () => voiceService.openMicrophoneSettings()
+            : null,
+      );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      showNotebookSnackBar(context, msg, isError: true);
+    }
+  }
+}
+
+/// Dialog titled "Voice" listing all 6 players, mic statuses, per-player local
+/// mute toggles, Join/Leave voice button, and DevMode debug details.
 Future<void> showVoiceParticipantsDialog(
   BuildContext context, {
   required VoiceService voiceService,
+  String? roomId,
+  List<RoomVoicePlayer> players = const <RoomVoicePlayer>[],
+  String? currentUid,
+  String selfDisplayName = 'Player',
 }) {
   return showNotebookStageDialog<void>(
     context: context,
     builder: (ctx) => Stack(
       children: [
         Positioned(
-          left: 202,
-          top: 46,
-          width: 440,
-          height: 298,
+          left: 182,
+          top: 22,
+          width: 480,
+          height: 346,
           child: NotebookCard(
             backgroundColor: AppColors.cardWhite,
             shadowOffset: const Offset(4, 6),
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: AnimatedBuilder(
               animation: voiceService,
               builder: (context, _) {
-                final peers = voiceService.peers.values.toList();
+                final String? effectiveSelfUid =
+                    currentUid ?? voiceService.myUid;
+                final List<RoomVoicePlayer> list = players.isNotEmpty
+                    ? players
+                    : <RoomVoicePlayer>[
+                        if (voiceService.isJoined && effectiveSelfUid != null)
+                          RoomVoicePlayer(
+                            uid: effectiveSelfUid,
+                            name: selfDisplayName,
+                          ),
+                        for (final p in voiceService.peers.values)
+                          RoomVoicePlayer(uid: p.uid, name: p.name),
+                      ];
+
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -2584,25 +2724,27 @@ Future<void> showVoiceParticipantsDialog(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          'VOICE CHAT PEERS',
+                          'Voice',
                           style: GoogleFonts.kalam(
-                            fontSize: 19,
+                            fontSize: 21,
                             fontWeight: FontWeight.w800,
                             color: AppColors.inkNavy,
+                            height: 1.0,
                           ),
                         ),
                         NotebookIconButton(
                           icon: NotebookIconType.close,
+                          size: 36,
                           onTap: () => Navigator.of(ctx).pop(),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Expanded(
-                      child: peers.isEmpty
+                      child: list.isEmpty
                           ? Center(
                               child: Text(
-                                'No other players in voice yet.',
+                                'No players in room yet.',
                                 style: GoogleFonts.caveat(
                                   fontSize: 18,
                                   color: AppColors.captionGrey,
@@ -2610,77 +2752,206 @@ Future<void> showVoiceParticipantsDialog(
                               ),
                             )
                           : ListView.separated(
-                              itemCount: peers.length,
+                              itemCount: list.length,
                               separatorBuilder: (_, __) =>
-                                  const SizedBox(height: 6),
+                                  const SizedBox(height: 4),
                               itemBuilder: (context, idx) {
-                                final peer = peers[idx];
-                                final bool peerMuted = voiceService.isPeerMuted(
-                                  peer.uid,
-                                );
-                                return NotebookCard(
-                                  height: 44,
-                                  hatch: peerMuted
-                                      ? NotebookHatchStyle.none
-                                      : NotebookHatchStyle.green,
-                                  borderWidth: 1.8,
-                                  shadowOffset: const Offset(1, 2),
+                                final player = list[idx];
+                                final bool isSelf =
+                                    effectiveSelfUid != null &&
+                                    player.uid == effectiveSelfUid;
+                                final SeatVoiceStatus micStatus = voiceService
+                                    .seatVoiceStatus(
+                                      player.uid,
+                                      selfUidOverride: effectiveSelfUid,
+                                    );
+                                final String statusWord = voiceService
+                                    .seatVoiceStatusWord(
+                                      player.uid,
+                                      selfUidOverride: effectiveSelfUid,
+                                    );
+                                final bool inVoice =
+                                    micStatus != SeatVoiceStatus.notInVoice;
+                                final bool peerMuted =
+                                    !isSelf &&
+                                    voiceService.isPeerMuted(player.uid);
+
+                                return Container(
+                                  height: 32,
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
+                                    horizontal: 10,
                                   ),
-                                  onTap: () =>
-                                      voiceService.togglePeerMuted(peer.uid),
+                                  decoration: BoxDecoration(
+                                    color: inVoice
+                                        ? AppColors.notebookPaper
+                                        : AppColors.cardWhite,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: AppColors.inkNavy.withValues(
+                                        alpha: inVoice ? 0.85 : 0.35,
+                                      ),
+                                      width: 1.5,
+                                    ),
+                                  ),
                                   child: Row(
                                     children: [
+                                      VoiceMicStatusIcon(
+                                        status: micStatus,
+                                        size: 16,
+                                      ),
+                                      const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
-                                          peer.name,
+                                          isSelf
+                                              ? '${player.name} (you)'
+                                              : player.name,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: GoogleFonts.patrickHand(
-                                            fontSize: 15,
+                                            fontSize: 14,
                                             fontWeight: FontWeight.w700,
                                             color: AppColors.inkNavy,
                                           ),
                                         ),
                                       ),
                                       Text(
-                                        peerMuted
-                                            ? 'MUTED (TAP)'
-                                            : (peer.micOn
-                                                  ? 'LIVE (TAP MUTE)'
-                                                  : 'MIC OFF (TAP MUTE)'),
-                                        style: GoogleFonts.kalam(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w800,
-                                          color: peerMuted
-                                              ? AppColors.warningRed
-                                              : AppColors.inkNavy,
+                                        statusWord,
+                                        style: GoogleFonts.caveat(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: statusWord == 'speaking'
+                                              ? AppColors.penGreen
+                                              : (statusWord == 'muted'
+                                                    ? AppColors.warningRed
+                                                    : AppColors.captionGrey),
                                         ),
                                       ),
+                                      if (!isSelf && inVoice) ...[
+                                        const SizedBox(width: 8),
+                                        Semantics(
+                                          button: true,
+                                          excludeSemantics: true,
+                                          label: peerMuted
+                                              ? 'Unmute ${player.name}'
+                                              : 'Mute ${player.name}',
+                                          child: MouseRegion(
+                                            cursor: SystemMouseCursors.click,
+                                            child: GestureDetector(
+                                              key: ValueKey<String>(
+                                                'voice_mute_${player.uid}',
+                                              ),
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: () => voiceService
+                                                  .togglePeerMuted(player.uid),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 2,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: peerMuted
+                                                      ? const Color(0xFFFFD6D4)
+                                                      : AppColors.hatchBlueLight,
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                  border: Border.all(
+                                                    color: peerMuted
+                                                        ? AppColors.warningRed
+                                                        : AppColors.inkNavy,
+                                                    width: 1.4,
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  peerMuted ? 'Muted' : 'Mute',
+                                                  style: GoogleFonts.kalam(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: peerMuted
+                                                        ? AppColors.warningRed
+                                                        : AppColors.inkNavy,
+                                                    height: 1.1,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 );
                               },
                             ),
                     ),
-                    const SizedBox(height: 8),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: DevMode.enabled,
+                      builder: (context, isDevOn, _) {
+                        if (!isDevOn) return const SizedBox.shrink();
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.notebookPaper,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: AppColors.warningRed,
+                                width: 1.2,
+                              ),
+                            ),
+                            child: Text(
+                              voiceService.peerDebugSummary,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.patrickHand(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.inkNavy,
+                                height: 1.1,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 6),
                     NotebookCard(
                       height: 44,
-                      backgroundColor: AppColors.cardWhite,
-                      borderColor: AppColors.warningRed,
+                      hatch: voiceService.isJoined
+                          ? NotebookHatchStyle.none
+                          : NotebookHatchStyle.green,
+                      backgroundColor: voiceService.isJoined
+                          ? AppColors.cardWhite
+                          : null,
+                      borderColor: voiceService.isJoined
+                          ? AppColors.warningRed
+                          : AppColors.inkNavy,
                       borderWidth: 2.0,
                       onTap: () async {
-                        Navigator.of(ctx).pop();
-                        await voiceService.leaveVoice();
+                        if (voiceService.isJoined) {
+                          await voiceService.leaveVoice();
+                        } else {
+                          await _joinVoiceWithFeedback(
+                            context,
+                            voiceService,
+                            roomId ?? voiceService.activeRoomId,
+                            selfDisplayName,
+                          );
+                        }
                       },
                       child: Center(
                         child: Text(
-                          'Leave voice',
+                          voiceService.isJoined ? 'Leave voice' : 'Join voice',
                           style: GoogleFonts.kalam(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.warningRed,
+                            color: voiceService.isJoined
+                                ? AppColors.warningRed
+                                : AppColors.inkNavy,
                           ),
                         ),
                       ),
@@ -2696,66 +2967,88 @@ Future<void> showVoiceParticipantsDialog(
   );
 }
 
-/// Compact voice peer connection state line visible when [DevMode.enabled] is true.
-class VoiceDebugLine extends StatelessWidget {
+/// Hand-drawn bottom-right `"Voice N/6"` chip visible to everyone on every room screen.
+class RoomVoiceChip extends StatelessWidget {
+  final String roomId;
+  final List<RoomVoicePlayer> players;
   final VoiceService? voiceService;
+  final String? currentUid;
+  final String selfDisplayName;
 
-  const VoiceDebugLine({super.key, this.voiceService});
+  const RoomVoiceChip({
+    super.key,
+    required this.roomId,
+    required this.players,
+    this.voiceService,
+    this.currentUid,
+    this.selfDisplayName = 'Player',
+  });
 
   @override
   Widget build(BuildContext context) {
     final service = voiceService ?? VoiceService.instance;
-    return ValueListenableBuilder<bool>(
-      valueListenable: DevMode.enabled,
-      builder: (context, isDevOn, _) {
-        if (!isDevOn) return const SizedBox.shrink();
-        return Positioned(
-          right: 14,
-          bottom: 8,
-          child: AnimatedBuilder(
-            animation: service,
-            builder: (context, _) {
-              return Container(
-                constraints: const BoxConstraints(
-                  minHeight: 26,
-                  maxWidth: 440,
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.cardWhite,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppColors.warningRed, width: 1.6),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: AppColors.navyShadow15,
-                      blurRadius: 0,
-                      offset: Offset(1, 2),
-                    ),
-                  ],
-                ),
-                child: Align(
-                  widthFactor: 1.0,
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    service.peerDebugSummary,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.patrickHand(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.inkNavy,
-                      height: 1.1,
-                    ),
+    return Positioned(
+      right: 14,
+      bottom: 8,
+      child: AnimatedBuilder(
+        animation: service,
+        builder: (context, _) {
+          final int count = service.activeVoiceCount(
+            players.map((p) => p.uid),
+          );
+          final SeatVoiceStatus myStatus = currentUid != null
+              ? service.seatVoiceStatus(
+                  currentUid!,
+                  selfUidOverride: currentUid,
+                )
+              : (service.isJoined
+                    ? (service.micEnabled
+                          ? SeatVoiceStatus.live
+                          : SeatVoiceStatus.muted)
+                    : SeatVoiceStatus.notInVoice);
+          return NotebookCard(
+            height: 44,
+            hatch: service.isJoined
+                ? NotebookHatchStyle.green
+                : NotebookHatchStyle.none,
+            backgroundColor: service.isJoined ? null : AppColors.cardWhite,
+            borderColor: AppColors.inkNavy,
+            borderWidth: 2.0,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(14),
+              topRight: Radius.circular(10),
+              bottomRight: Radius.circular(14),
+              bottomLeft: Radius.circular(10),
+            ),
+            shadowOffset: const Offset(2, 3),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            onTap: () => showVoiceParticipantsDialog(
+              context,
+              voiceService: service,
+              roomId: roomId,
+              players: players,
+              currentUid: currentUid,
+              selfDisplayName: selfDisplayName,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                VoiceMicStatusIcon(status: myStatus, size: 16),
+                const SizedBox(width: 6),
+                Text(
+                  'Voice $count/6',
+                  style: GoogleFonts.kalam(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.inkNavy,
+                    height: 1.0,
                   ),
                 ),
-              );
-            },
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

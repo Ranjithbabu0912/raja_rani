@@ -62,14 +62,31 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
       widget.voiceService ?? VoiceService.instance;
 
   @override
+  void initState() {
+    super.initState();
+    _voiceService.observeRoom(widget.roomId);
+  }
+
+  @override
+  void didUpdateWidget(covariant RoomLobbyScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId) {
+      unawaited(_voiceService.stopObservingRoom(oldWidget.roomId));
+      _voiceService.observeRoom(widget.roomId);
+    }
+  }
+
+  @override
   void dispose() {
     if (!_navigatedToGame) {
+      unawaited(_voiceService.stopObservingRoom(widget.roomId));
       unawaited(_voiceService.leaveVoice());
     }
     super.dispose();
   }
 
   void _leaveToLobby() {
+    unawaited(_voiceService.stopObservingRoom(widget.roomId));
     unawaited(_voiceService.leaveVoice());
     Navigator.of(context).pop();
   }
@@ -362,8 +379,8 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                       builder: (context, _) {
                         final bool isSpeaking =
                             _voiceService.isSpeaking[doc.id] == true;
-                        final bool showMicOff =
-                            !_voiceService.isPeerMicOn(doc.id);
+                        final SeatVoiceStatus voiceStatus = _voiceService
+                            .seatVoiceStatus(doc.id, selfUidOverride: myUid);
                         final bool canMutePeer =
                             !pIsMe &&
                             _voiceService.isJoined &&
@@ -379,7 +396,7 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                                     ? NotebookHatchStyle.blue
                                     : NotebookHatchStyle.none),
                           isSpeaking: isSpeaking,
-                          showMicOff: showMicOff,
+                          voiceStatus: voiceStatus,
                           onTap: seatOnTap,
                           onLongPress: canMutePeer
                               ? () {
@@ -647,7 +664,19 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                         },
                       ),
                     ),
-                    VoiceDebugLine(voiceService: _voiceService),
+                    RoomVoiceChip(
+                      roomId: widget.roomId,
+                      voiceService: _voiceService,
+                      currentUid: myUid,
+                      selfDisplayName: PlayerSessionStore.effectiveName,
+                      players: [
+                        for (final d in playerDocs)
+                          RoomVoicePlayer(
+                            uid: d.id,
+                            name: (d.data()['name'] as String?) ?? 'Player',
+                          ),
+                      ],
+                    ),
                   ],
                 );
               },

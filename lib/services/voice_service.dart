@@ -2,12 +2,16 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../models/voice_config.dart';
+
+/// Visual & functional mic state for a player seat or Voice dialog row.
+enum SeatVoiceStatus { live, muted, notInVoice }
 
 /// Thrown when microphone capture fails or permission is denied/blocked.
 class VoicePermissionException implements Exception {
@@ -766,6 +770,8 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
   bool _devicesChecked = false;
 
   final Map<String, VoicePeerPresence> _peers = <String, VoicePeerPresence>{};
+  final Map<String, VoicePeerPresence> _observedPeers =
+      <String, VoicePeerPresence>{};
   final Map<String, VoicePeerSession> _sessions = <String, VoicePeerSession>{};
   final Map<String, String> _peerStates = <String, String>{};
   final Map<String, bool> _mutedPeers = <String, bool>{};
@@ -779,6 +785,8 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, Timer> _reconnectTimers = <String, Timer>{};
   final Set<String> _processedSignalIds = <String>{};
 
+  String? _observedRoomId;
+  StreamSubscription<List<VoicePeerPresence>>? _observePeersSub;
   StreamSubscription<List<VoicePeerPresence>>? _peersSub;
   StreamSubscription<List<VoiceSignalMessage>>? _signalsSub;
   Timer? _statsTimer;
@@ -809,15 +817,92 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
   bool isPeerInVoice(String uid) {
     if (uid.startsWith('sample_')) return false;
     if (_isJoined && uid == _joinedUid) return true;
-    return _peers.containsKey(uid);
+    return _peers.containsKey(uid) || _observedPeers.containsKey(uid);
   }
 
   bool isPeerMicOn(String uid) {
-    if (!_isJoined) return false;
-    if (uid == _joinedUid) return _micEnabled;
-    final peer = _peers[uid];
-    if (peer == null) return false;
-    return peer.micOn && !isPeerMuted(uid);
+    return seatVoiceStatus(uid) == SeatVoiceStatus.live;
+  }
+
+  /// Resolves the 3-state mic indicator ([SeatVoiceStatus]) for [uid].
+  SeatVoiceStatus seatVoiceStatus(String uid, {String? selfUidOverride}) {
+    if (uid.startsWith('sample_')) return SeatVoiceStatus.notInVoice;
+    final String? effectiveSelf = selfUidOverride ?? _joinedUid ?? _resolveCurrentUid();
+    if (_isJoined && effectiveSelf != null && uid == effectiveSelf) {
+      return _micEnabled ? SeatVoiceStatus.live : SeatVoiceStatus.muted;
+    }
+    final peer = _peers[uid] ?? _observedPeers[uid];
+    if (peer == null) return SeatVoiceStatus.notInVoice;
+    if (isPeerMuted(uid) || !peer.micOn) return SeatVoiceStatus.muted;
+    return SeatVoiceStatus.live;
+  }
+
+  /// Human-readable status word shown in the Voice participants dialog.
+  String seatVoiceStatusWord(String uid, {String? selfUidOverride}) {
+    final status = seatVoiceStatus(uid, selfUidOverride: selfUidOverride);
+    if (status == SeatVoiceStatus.notInVoice) return 'not in voice';
+    if (isSpeaking[uid] == true && status == SeatVoiceStatus.live) {
+      return 'speaking';
+    }
+    if (status == SeatVoiceStatus.muted) return 'muted';
+    return 'connected';
+  }
+
+  @visibleForTesting
+  void debugSetSpeakingForTest(String uid, bool speaking) {
+    _isSpeaking[uid] = speaking;
+    notifyListeners();
+  }
+
+  /// Number of room players currently in voice (0..6), visible to all players.
+  int activeVoiceCount([Iterable<String>? roomPlayerUids]) {
+    final active = <String>{
+      for (final uid in _observedPeers.keys)
+        if (!uid.startsWith('sample_')) uid,
+      for (final uid in _peers.keys)
+        if (!uid.startsWith('sample_')) uid,
+      if (_isJoined && _joinedUid != null && !_joinedUid!.startsWith('sample_'))
+        _joinedUid!,
+    };
+    if (roomPlayerUids != null) {
+      final valid = roomPlayerUids.toSet();
+      if (valid.isNotEmpty) {
+        return active.intersection(valid).length.clamp(0, 6);
+      }
+    }
+    return active.length.clamp(0, 6);
+  }
+
+  /// Passively observes `rooms/{roomId}/voicePeers` so seats and the
+  /// `"Voice N/6"` chip show live states even before the local user joins.
+  void observeRoom(String roomId) {
+    if (roomId.isEmpty) return;
+    if (_observedRoomId == roomId && _observePeersSub != null) return;
+    if (_signalingOverride == null && Firebase.apps.isEmpty) return;
+
+    _observedRoomId = roomId;
+    unawaited(_observePeersSub?.cancel());
+    _observePeersSub = null;
+    try {
+      _observePeersSub = _signaling.watchPeers(roomId).listen((peersList) {
+        _observedPeers
+          ..clear()
+          ..addEntries(
+            peersList
+                .where((p) => !p.uid.startsWith('sample_'))
+                .map((p) => MapEntry(p.uid, p)),
+          );
+        notifyListeners();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> stopObservingRoom(String roomId) async {
+    if (_observedRoomId != roomId) return;
+    _observedRoomId = null;
+    await _observePeersSub?.cancel();
+    _observePeersSub = null;
+    _observedPeers.clear();
   }
 
   /// Non-sensitive connection & device state summary for Developer Mode debug chip.
@@ -993,6 +1078,14 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _handlePeersUpdated(List<VoicePeerPresence> peersList) async {
     if (!_isJoined || _activeRoomId == null || _joinedUid == null) return;
+
+    _observedPeers
+      ..clear()
+      ..addEntries(
+        peersList
+            .where((p) => !p.uid.startsWith('sample_'))
+            .map((p) => MapEntry(p.uid, p)),
+      );
 
     final nextPeers = <String, VoicePeerPresence>{};
     for (final peer in peersList) {
@@ -1301,6 +1394,9 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
     final uid = _joinedUid;
 
     await _cleanupLocalOnly();
+    if (uid != null) {
+      _observedPeers.remove(uid);
+    }
 
     if (roomId != null && uid != null) {
       await _signaling.removePeerPresence(roomId, uid);
