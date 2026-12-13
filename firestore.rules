@@ -95,6 +95,11 @@ service cloud.firestore {
              .hasOnly(['balance', 'gamesPlayed', 'wins', 'losses', 'netPoints', 'activeRoomId', 'lastSeen', 'lastLedgerId', 'lastLedgerRoomId']);
     }
 
+    match /config/{docId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
     match /users/{uid} {
       allow read: if signedIn();
       allow create: if isOwner(uid)
@@ -148,14 +153,15 @@ service cloud.firestore {
         allow read, write: if isMember(roomId);
       }
       match /voicePeers/{uid} {
-        allow read: if isMember(roomId);
+        allow read: if signedIn();
         allow create, update, delete: if isMember(roomId) && request.auth.uid == uid;
       }
       match /voiceSignals/{signalId} {
         allow create: if isMember(roomId)
           && request.resource.data.from == request.auth.uid;
         allow read, delete: if isMember(roomId)
-          && resource.data.to == request.auth.uid;
+          && (resource.data.to == request.auth.uid
+              || resource.data.from == request.auth.uid);
         allow update: if false;
       }
     }

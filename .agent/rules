@@ -1,0 +1,4 @@
+- Never hardcode API keys, TURN usernames, or credentials. Read them from environment variables or server responses.
+- Never log credentials.
+- Do not modify files outside the voice/networking modules without asking.
+- Show an implementation plan before editing code.

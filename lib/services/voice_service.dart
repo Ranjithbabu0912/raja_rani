@@ -224,6 +224,8 @@ abstract class VoicePeerSession {
   Future<void> setRemoteMuted(bool muted);
   Future<double?> sampleLocalAudioLevel();
   Future<double?> sampleRemoteAudioLevel();
+  Future<({String localType, String remoteType})?> sampleSelectedCandidatePairTypes() async =>
+      null;
   Future<void> dispose();
 }
 
@@ -236,8 +238,9 @@ abstract class VoiceMediaBackend {
   Future<void> setSpeakerphoneOn(bool enabled);
   Future<VoicePeerSession> createPeerSession(
     String peerUid,
-    List<Map<String, dynamic>> iceServers,
-  );
+    List<Map<String, dynamic>> iceServers, {
+    bool forceRelay = false,
+  });
   Future<void> disposeLocalMedia();
 }
 
@@ -416,6 +419,106 @@ class _WebRtcPeerSession implements VoicePeerSession {
       return found ? maxLevel : null;
     } catch (_) {
       return null;
+    }
+  }
+
+  @override
+  Future<({String localType, String remoteType})?>
+      sampleSelectedCandidatePairTypes() async {
+    try {
+      final reports = await _pc.getStats();
+      final Map<String, Map<dynamic, dynamic>> localCandidates =
+          <String, Map<dynamic, dynamic>>{};
+      final Map<String, Map<dynamic, dynamic>> remoteCandidates =
+          <String, Map<dynamic, dynamic>>{};
+      final List<StatsReport> candidatePairs = <StatsReport>[];
+      String? transportSelectedPairId;
+
+      for (final report in reports) {
+        final type = report.type;
+        final values = report.values;
+        if (type == 'local-candidate') {
+          localCandidates[report.id] = values;
+        } else if (type == 'remote-candidate') {
+          remoteCandidates[report.id] = values;
+        } else if (type == 'candidate-pair') {
+          candidatePairs.add(report);
+        } else if (type == 'transport') {
+          final selectedId = values['selectedCandidatePairId']?.toString();
+          if (selectedId != null && selectedId.isNotEmpty) {
+            transportSelectedPairId = selectedId;
+          }
+        } else if (type == 'googCandidatePair' &&
+            (values['googActiveConnection'] == true ||
+                values['googActiveConnection'] == 'true')) {
+          return (
+            localType: _sanitizeCandidateType(
+              values['googLocalCandidateType']?.toString(),
+            ),
+            remoteType: _sanitizeCandidateType(
+              values['googRemoteCandidateType']?.toString(),
+            ),
+          );
+        }
+      }
+
+      StatsReport? selectedPair;
+      if (transportSelectedPairId != null) {
+        for (final pair in candidatePairs) {
+          if (pair.id == transportSelectedPairId) {
+            selectedPair = pair;
+            break;
+          }
+        }
+      }
+      selectedPair ??= candidatePairs.cast<StatsReport?>().firstWhere(
+        (pair) =>
+            pair != null &&
+            (pair.values['selected'] == true ||
+                pair.values['selected'] == 'true'),
+        orElse: () => null,
+      );
+      selectedPair ??= candidatePairs.cast<StatsReport?>().firstWhere(
+        (pair) =>
+            pair != null &&
+            (pair.values['nominated'] == true ||
+                pair.values['nominated'] == 'true') &&
+            pair.values['state']?.toString() == 'succeeded',
+        orElse: () => null,
+      );
+      selectedPair ??= candidatePairs.cast<StatsReport?>().firstWhere(
+        (pair) => pair != null && pair.values['state']?.toString() == 'succeeded',
+        orElse: () => null,
+      );
+      if (selectedPair == null) return null;
+
+      final localId = selectedPair.values['localCandidateId']?.toString();
+      final remoteId = selectedPair.values['remoteCandidateId']?.toString();
+      final localRawType = localId == null
+          ? null
+          : localCandidates[localId]?['candidateType']?.toString();
+      final remoteRawType = remoteId == null
+          ? null
+          : remoteCandidates[remoteId]?['candidateType']?.toString();
+      return (
+        localType: _sanitizeCandidateType(localRawType),
+        remoteType: _sanitizeCandidateType(remoteRawType),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _sanitizeCandidateType(String? raw) {
+    final lower = raw?.trim().toLowerCase();
+    switch (lower) {
+      case 'host':
+      case 'srflx':
+      case 'prflx':
+      case 'relay':
+        return lower!;
+      default:
+        return 'unknown';
     }
   }
 
@@ -676,12 +779,12 @@ class WebRtcVoiceMediaBackend implements VoiceMediaBackend {
   @override
   Future<VoicePeerSession> createPeerSession(
     String peerUid,
-    List<Map<String, dynamic>> iceServers,
-  ) async {
-    final pc = await createPeerConnection(<String, dynamic>{
-      'iceServers': iceServers,
-      'sdpSemantics': 'unified-plan',
-    });
+    List<Map<String, dynamic>> iceServers, {
+    bool forceRelay = false,
+  }) async {
+    final pc = await createPeerConnection(
+      buildPeerConnectionConfig(iceServers, forceRelay: forceRelay),
+    );
     final stream = _localStream;
     if (stream != null) {
       for (final track in stream.getAudioTracks()) {
@@ -722,6 +825,8 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
   final VoiceMediaBackend? _mediaOverride;
   final FirebaseAuth? _authOverride;
   final String? Function()? _uidResolver;
+  final Future<List<Map<String, dynamic>>> Function()? _iceServersResolver;
+  final bool _forceRelay;
   final Duration _statsInterval;
   final Duration _reconnectDelay;
   final Duration _backgroundDelay;
@@ -740,6 +845,8 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
     VoiceMediaBackend? media,
     FirebaseAuth? auth,
     this._uidResolver,
+    this._iceServersResolver,
+    bool? forceRelay,
     Duration? statsInterval,
     Duration? reconnectDelay,
     Duration? backgroundDelay,
@@ -747,6 +854,7 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
   }) : _signalingOverride = signaling,
        _mediaOverride = media,
        _authOverride = auth,
+       _forceRelay = forceRelay ?? kForceRelay,
        _statsInterval = statsInterval ?? kStatsPollInterval,
        _reconnectDelay = reconnectDelay ?? kPeerReconnectDelay,
        _backgroundDelay = backgroundDelay ?? kBackgroundLeaveDelay {
@@ -784,6 +892,8 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, int> _reconnectAttempts = <String, int>{};
   final Map<String, Timer> _reconnectTimers = <String, Timer>{};
   final Set<String> _processedSignalIds = <String>{};
+  final Set<String> _loggedCandidatePeers = <String>{};
+  List<Map<String, dynamic>> _sessionIceServers = const <Map<String, dynamic>>[];
 
   String? _observedRoomId;
   StreamSubscription<List<VoicePeerPresence>>? _observePeersSub;
@@ -988,6 +1098,8 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
       await _media.setLocalMicEnabled(false);
       await _media.setSpeakerphoneOn(true);
 
+      _sessionIceServers = await _resolveSessionIceServers();
+
       _activeRoomId = roomId;
       _joinedUid = uid;
       _joinedName = _resolveCurrentName(playerName);
@@ -1117,6 +1229,16 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  Future<List<Map<String, dynamic>>> _resolveSessionIceServers() async {
+    try {
+      final resolved = await (_iceServersResolver != null
+          ? _iceServersResolver()
+          : fetchVoiceIceServers());
+      if (resolved.isNotEmpty) return resolved;
+    } catch (_) {}
+    return buildVoiceIceServers();
+  }
+
   Future<void> _connectToPeer(String peerUid) async {
     final String? roomId = _activeRoomId;
     final String? myId = _joinedUid;
@@ -1125,9 +1247,13 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
 
     await _dropPeerSession(peerUid, keepReconnectCount: true);
 
+    final iceServers = _sessionIceServers.isNotEmpty
+        ? _sessionIceServers
+        : buildVoiceIceServers();
     final session = await _media.createPeerSession(
       peerUid,
-      buildVoiceIceServers(),
+      iceServers,
+      forceRelay: _forceRelay,
     );
     _sessions[peerUid] = session;
     _peerStates[peerUid] = 'connecting';
@@ -1190,10 +1316,27 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
       _iceRestartedPeers.remove(peerUid);
       _reconnectAttempts.remove(peerUid);
       _reconnectTimers.remove(peerUid)?.cancel();
+      if (kDebugMode) {
+        unawaited(_logSelectedCandidatePair(peerUid));
+      }
     } else if (state == 'failed' || state == 'disconnected') {
       unawaited(_attemptReconnect(peerUid));
     }
     notifyListeners();
+  }
+
+  Future<void> _logSelectedCandidatePair(String peerUid) async {
+    if (!kDebugMode || !_loggedCandidatePeers.add(peerUid)) return;
+    final session = _sessions[peerUid];
+    if (session == null) return;
+    try {
+      final types = await session.sampleSelectedCandidatePairTypes();
+      if (types == null) return;
+      debugPrint(
+        'Voice ICE connected ($peerUid): '
+        'local=${types.localType}, remote=${types.remoteType}',
+      );
+    } catch (_) {}
   }
 
   Future<void> _attemptReconnect(String peerUid) async {
@@ -1383,6 +1526,7 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
     _peerStates.remove(peerUid);
     _isSpeaking.remove(peerUid);
     _lastSpokeAt.remove(peerUid);
+    _loggedCandidatePeers.remove(peerUid);
     final session = _sessions.remove(peerUid);
     if (session != null) {
       await session.dispose();
@@ -1435,6 +1579,8 @@ class VoiceService extends ChangeNotifier with WidgetsBindingObserver {
     _iceRestartedPeers.clear();
     _reconnectAttempts.clear();
     _processedSignalIds.clear();
+    _loggedCandidatePeers.clear();
+    _sessionIceServers = const <Map<String, dynamic>>[];
 
     await _media.disposeLocalMedia();
     _isJoined = false;

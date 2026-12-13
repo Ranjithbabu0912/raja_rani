@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -184,6 +185,11 @@ class _FakePeerSession implements VoicePeerSession {
   Future<double?> sampleRemoteAudioLevel() async => 0.0;
 
   @override
+  Future<({String localType, String remoteType})?>
+      sampleSelectedCandidatePairTypes() async =>
+          (localType: 'relay', remoteType: 'srflx');
+
+  @override
   Future<void> dispose() async {
     operationLog.add('dispose');
   }
@@ -194,6 +200,9 @@ class _FakeMediaBackend implements VoiceMediaBackend {
   bool localMicEnabled = false;
   bool speakerOn = true;
   final Map<String, _FakePeerSession> sessions = <String, _FakePeerSession>{};
+  final List<List<Map<String, dynamic>>> receivedIceServers =
+      <List<Map<String, dynamic>>>[];
+  final List<bool> receivedForceRelay = <bool>[];
 
   @override
   Future<List<String>> enumerateAudioInputLabels() async => const <String>[];
@@ -220,8 +229,11 @@ class _FakeMediaBackend implements VoiceMediaBackend {
   @override
   Future<VoicePeerSession> createPeerSession(
     String peerUid,
-    List<Map<String, dynamic>> iceServers,
-  ) async {
+    List<Map<String, dynamic>> iceServers, {
+    bool forceRelay = false,
+  }) async {
+    receivedIceServers.add(iceServers);
+    receivedForceRelay.add(forceRelay);
     final session = _FakePeerSession();
     sessions[peerUid] = session;
     return session;
@@ -287,22 +299,168 @@ void main() {
   });
 
   group('VoiceConfig', () {
-    test('buildIceServers includes public STUN and skips empty TURN', () {
+    test('buildVoiceIceServers includes public STUN and parses comma-separated TURN_URL', () {
       final defaultServers = buildVoiceIceServers(turnUrl: '');
       expect(defaultServers.length, 1);
       expect(defaultServers.first['urls'], kDefaultStunUrls);
 
       final withTurn = buildVoiceIceServers(
-        turnUrl: 'turn:example.com:3478',
-        turnUsername: 'u',
-        turnCredential: 'p',
+        turnUrl: ' turn:turn1.example.com:80 , turns:turn2.example.com:443 , ',
+        turnUsername: 'fake-user',
+        turnCredential: 'fake-pass',
       );
       expect(withTurn.length, 2);
-      expect(withTurn[1]['urls'], 'turn:example.com:3478');
+      expect(
+        withTurn[1]['urls'],
+        <String>['turn:turn1.example.com:80', 'turns:turn2.example.com:443'],
+      );
+      expect(withTurn[1]['username'], 'fake-user');
+      expect(withTurn[1]['credential'], 'fake-pass');
+    });
+
+    test('sanitizeVoiceIceServers coerces strings, drops bad entries, never throws', () {
+      final sanitized = sanitizeVoiceIceServers(<dynamic>[
+        'not-a-map',
+        <String, dynamic>{'urls': 123},
+        <String, dynamic>{'urls': '   '},
+        <String, dynamic>{
+          'urls': 'turn:single.example.com:3478',
+          'username': 'fake-u',
+          'credential': 'fake-c',
+        },
+        <String, dynamic>{
+          'urls': <dynamic>['stun:a.example.com:3478', 42, '', 'turns:b.example.com:443'],
+        },
+      ]);
+
+      expect(sanitized.length, 2);
+      expect(sanitized[0]['urls'], <String>['turn:single.example.com:3478']);
+      expect(sanitized[0]['username'], 'fake-u');
+      expect(sanitized[0]['credential'], 'fake-c');
+      expect(
+        sanitized[1]['urls'],
+        <String>['stun:a.example.com:3478', 'turns:b.example.com:443'],
+      );
+    });
+
+    test('fetchVoiceIceServers enforces precedence: Firestore -> dart-define -> STUN', () async {
+      // 1) Firestore config wins and appends Google STUN when absent.
+      final fakeDb = FakeFirebaseFirestore();
+      await fakeDb.collection('config').doc('voiceIce').set(<String, dynamic>{
+        'iceServers': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'urls': 'turn:firestore.example.com:80',
+            'username': 'fake-fs-user',
+            'credential': 'fake-fs-cred',
+          },
+          <String, dynamic>{'urls': null},
+        ],
+      });
+
+      final fromFirestore = await fetchVoiceIceServers(
+        firestore: fakeDb,
+        turnUrl: 'turn:define.example.com:80',
+        turnUsername: 'fake-def-user',
+        turnCredential: 'fake-def-cred',
+      );
+      expect(fromFirestore.length, 2);
+      expect(fromFirestore[0]['urls'], <String>['turn:firestore.example.com:80']);
+      expect(fromFirestore[1]['urls'], kDefaultStunUrls);
+
+      // 2) Timeout / error falls back to --dart-define TURN.
+      final fromTimeoutFallback = await fetchVoiceIceServers(
+        timeout: const Duration(milliseconds: 20),
+        remoteConfigLoader: () async {
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+          return <String, dynamic>{};
+        },
+        turnUrl: 'turn:define1.example.com:80,turns:define2.example.com:443',
+        turnUsername: 'fake-def-user',
+        turnCredential: 'fake-def-cred',
+      );
+      expect(fromTimeoutFallback.length, 2);
+      expect(fromTimeoutFallback[0]['urls'], kDefaultStunUrls);
+      expect(
+        fromTimeoutFallback[1]['urls'],
+        <String>['turn:define1.example.com:80', 'turns:define2.example.com:443'],
+      );
+
+      // 3) Empty/malformed Firestore + empty dart-define -> STUN only.
+      final emptyDb = FakeFirebaseFirestore();
+      await emptyDb.collection('config').doc('voiceIce').set(<String, dynamic>{
+        'iceServers': <dynamic>['malformed', <String, dynamic>{'urls': ''}],
+      });
+      final stunOnly = await fetchVoiceIceServers(
+        firestore: emptyDb,
+        turnUrl: '',
+      );
+      expect(stunOnly.length, 1);
+      expect(stunOnly.first['urls'], kDefaultStunUrls);
+    });
+
+    test('buildPeerConnectionConfig applies iceTransportPolicy relay only when forceRelay is true', () {
+      final normal = buildPeerConnectionConfig(buildVoiceIceServers());
+      expect(normal.containsKey('iceTransportPolicy'), isFalse);
+
+      final relayOnly = buildPeerConnectionConfig(
+        buildVoiceIceServers(),
+        forceRelay: true,
+      );
+      expect(relayOnly['iceTransportPolicy'], 'relay');
     });
   });
 
   group('VoiceService signaling & lifecycle', () {
+    test('joinVoice fetches ICE servers once and reuses them across all peers', () async {
+      final signaling = _FakeVoiceSignaling();
+      final media = _FakeMediaBackend();
+      int fetchCount = 0;
+      final expectedServers = <Map<String, dynamic>>[
+        <String, dynamic>{
+          'urls': <String>['turn:fake-relay.example.com:80'],
+          'username': 'fake-u',
+          'credential': 'fake-c',
+        },
+        <String, dynamic>{'urls': kDefaultStunUrls},
+      ];
+
+      final voice = VoiceService(
+        signaling: signaling,
+        media: media,
+        uidResolver: () => 'u_self',
+        iceServersResolver: () async {
+          fetchCount++;
+          return expectedServers;
+        },
+        forceRelay: true,
+        observeLifecycle: false,
+      );
+
+      await voice.joinVoice('RM_ICE', playerName: 'Self');
+      expect(fetchCount, 1);
+
+      signaling.emitPeers(const [
+        VoicePeerPresence(uid: 'u_self', name: 'Self', micOn: false),
+        VoicePeerPresence(uid: 'u_peer1', name: 'Peer 1', micOn: false),
+        VoicePeerPresence(uid: 'u_peer2', name: 'Peer 2', micOn: false),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(fetchCount, 1);
+      expect(media.sessions.length, 2);
+      expect(media.receivedIceServers, <List<Map<String, dynamic>>>[
+        expectedServers,
+        expectedServers,
+      ]);
+      expect(media.receivedForceRelay, <bool>[true, true]);
+
+      await voice.leaveVoice();
+      await voice.joinVoice('RM_ICE', playerName: 'Self');
+      expect(fetchCount, 2);
+
+      await voice.leaveVoice();
+      await signaling.dispose();
+    });
     test('sample_ user never joins voice and sample_ peers are ignored', () async {
       final signaling = _FakeVoiceSignaling();
       final media = _FakeMediaBackend();

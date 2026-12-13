@@ -9,10 +9,15 @@
       "client_info": {
         "mobilesdk_app_id": "1:377935969620:android:ddcde7d67e5c2cf94a9cc1",
         "android_client_info": {
-          "package_name": "com.ranjuboy.rajarani"
+          "package_name": "com.example.raja_rani"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "377935969620-qvc1445t5k3ubr0ib7mkiqfcr98rvq6l.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyBDEXsP6FL8P07qJXwzZKtZiw8VwQpfNZM"
@@ -20,7 +25,63 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "377935969620-qvc1445t5k3ubr0ib7mkiqfcr98rvq6l.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "377935969620-mgka93k43ghn2ejs2o10mvfcq6eiqte5.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.rajaRani"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:377935969620:android:cf1fd43c75208c094a9cc1",
+        "android_client_info": {
+          "package_name": "com.ranjuboy.rajarani"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "377935969620-1j66d58k915t48emqns8itduaciu3hkl.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ranjuboy.rajarani",
+            "certificate_hash": "de9a1d2c18969ba5e445b7ee0db5b3a9c2140c8d"
+          }
+        },
+        {
+          "client_id": "377935969620-qvc1445t5k3ubr0ib7mkiqfcr98rvq6l.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBDEXsP6FL8P07qJXwzZKtZiw8VwQpfNZM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "377935969620-qvc1445t5k3ubr0ib7mkiqfcr98rvq6l.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "377935969620-mgka93k43ghn2ejs2o10mvfcq6eiqte5.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.rajaRani"
+              }
+            }
+          ]
         }
       }
     }
